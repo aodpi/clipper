@@ -1,0 +1,250 @@
+use anyhow::{anyhow, bail, Context, Result};
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+/// Hides the ffmpeg console window.
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Length of each ring-buffer segment. One keyframe per segment.
+const SEGMENT_SECONDS: u32 = 1;
+
+struct Recorder {
+    child: Child,
+    ffmpeg: PathBuf,
+    buffer_dir: PathBuf,
+    seconds: u32,
+}
+
+static RECORDER: Mutex<Option<Recorder>> = Mutex::new(None);
+
+fn ffmpeg_command(ffmpeg: &Path) -> Command {
+    let mut cmd = Command::new(ffmpeg);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+/// Returns the first hardware H.264 encoder that works on this PC
+/// (NVIDIA, then AMD, then Intel), or `libx264` (CPU) as a fallback.
+pub fn detect_encoder(ffmpeg_path: String) -> String {
+    for encoder in ["h264_nvenc", "h264_amf", "h264_qsv"] {
+        let works = ffmpeg_command(Path::new(&ffmpeg_path))
+            .args([
+                "-hide_banner", "-loglevel", "error",
+                "-f", "lavfi", "-i", "color=black:s=640x360:d=0.2",
+                "-c:v", encoder, "-f", "null", "-",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if works {
+            return encoder.to_string();
+        }
+    }
+    "libx264".to_string()
+}
+
+/// Starts recording the primary monitor into a rolling buffer of `seconds`.
+pub fn start_buffer(
+    ffmpeg_path: String,
+    buffer_dir: String,
+    seconds: u32,
+    fps: u32,
+    encoder: String,
+) -> Result<()> {
+    let mut guard = RECORDER.lock().unwrap();
+    if guard.is_some() {
+        bail!("The replay buffer is already running");
+    }
+
+    let ffmpeg = PathBuf::from(ffmpeg_path);
+    let dir = PathBuf::from(buffer_dir);
+    fs::create_dir_all(&dir).context("Could not create the buffer folder")?;
+    clear_buffer_files(&dir);
+
+    let keep = seconds.div_ceil(SEGMENT_SECONDS) + 1; // segments listed in the csv
+    let wrap = keep + 4; // extra files so we never read one ffmpeg is rewriting
+    let gop = fps * SEGMENT_SECONDS;
+
+    let mut args: Vec<String> = vec![
+        "-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(),
+        "-f".into(), "lavfi".into(),
+        "-i".into(), format!("ddagrab=output_idx=0:framerate={fps}"),
+    ];
+
+    // ddagrab outputs frames that live on the GPU (D3D11). NVENC and AMF take
+    // them directly; QSV needs them mapped; the CPU encoder needs them downloaded.
+    match encoder.as_str() {
+        "h264_qsv" => args.extend(["-vf".into(), "hwmap=derive_device=qsv,format=qsv".into()]),
+        "libx264" => args.extend(["-vf".into(), "hwdownload,format=bgra".into()]),
+        _ => {}
+    }
+
+    args.extend(["-c:v".into(), encoder.clone()]);
+    match encoder.as_str() {
+        "libx264" => args.extend(
+            ["-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"].map(String::from),
+        ),
+        _ => args.extend(["-b:v", "15M", "-maxrate", "20M", "-bufsize", "30M"].map(String::from)),
+    }
+    if encoder == "h264_nvenc" {
+        args.extend(["-preset", "p4", "-forced-idr", "1"].map(String::from));
+    }
+
+    args.extend([
+        "-g".into(), gop.to_string(),
+        "-an".into(), // audio comes in milestone 2 (WASAPI loopback)
+        "-f".into(), "segment".into(),
+        "-segment_time".into(), SEGMENT_SECONDS.to_string(),
+        "-segment_wrap".into(), wrap.to_string(),
+        "-segment_format".into(), "mpegts".into(),
+        "-segment_list".into(), path_str(&dir.join("segments.csv")),
+        "-segment_list_type".into(), "csv".into(),
+        "-segment_list_size".into(), keep.to_string(),
+        "-reset_timestamps".into(), "1".into(),
+        path_str(&dir.join("seg%03d.ts")),
+    ]);
+
+    let log = File::create(dir.join("ffmpeg.log")).context("Could not create ffmpeg.log")?;
+    let mut child = ffmpeg_command(&ffmpeg)
+        .args(&args)
+        .stdin(Stdio::piped()) // lets us send "q" for a clean shutdown
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(log))
+        .spawn()
+        .context("Could not launch ffmpeg")?;
+
+    // Fail fast if ffmpeg rejects the settings (bad encoder, no display, etc.).
+    sleep(Duration::from_millis(1500));
+    if let Some(status) = child.try_wait()? {
+        let details = fs::read_to_string(dir.join("ffmpeg.log")).unwrap_or_default();
+        bail!("ffmpeg stopped right away ({status}): {}", details.trim());
+    }
+
+    *guard = Some(Recorder { child, ffmpeg, buffer_dir: dir, seconds });
+    Ok(())
+}
+
+/// Saves the last `seconds` of gameplay as an MP4 in `output_dir`
+/// and returns the file's path. Takes up to ~1 s, because it waits
+/// for the segment being recorded right now so the clip includes it.
+pub fn save_clip(output_dir: String) -> Result<String> {
+    let (ffmpeg, dir, seconds) = {
+        let mut guard = RECORDER.lock().unwrap();
+        let rec = guard.as_mut().ok_or_else(|| anyhow!("The replay buffer is not running"))?;
+        if let Some(status) = rec.child.try_wait()? {
+            *guard = None;
+            bail!("The recorder stopped unexpectedly ({status}). See ffmpeg.log in the buffer folder.");
+        }
+        (rec.ffmpeg.clone(), rec.buffer_dir.clone(), rec.seconds)
+    };
+
+    let list_path = dir.join("segments.csv");
+    let before = read_segment_list(&list_path);
+    let mut segments = before.clone();
+    let deadline = Instant::now() + Duration::from_secs(u64::from(SEGMENT_SECONDS) * 3);
+    while Instant::now() < deadline {
+        sleep(Duration::from_millis(100));
+        let now = read_segment_list(&list_path);
+        if !now.is_empty() && now.last() != before.last() {
+            segments = now;
+            break;
+        }
+    }
+    if segments.is_empty() {
+        bail!("The buffer is still filling up. Try again in a second.");
+    }
+
+    let needed = seconds.div_ceil(SEGMENT_SECONDS) as usize;
+    let start = segments.len().saturating_sub(needed);
+    let mut concat = String::new();
+    for line in &segments[start..] {
+        let name = line.split(',').next().unwrap_or_default();
+        concat.push_str(&format!("file '{name}'\n"));
+    }
+    let concat_path = dir.join("concat.txt");
+    fs::write(&concat_path, concat)?;
+
+    let out_dir = PathBuf::from(output_dir);
+    fs::create_dir_all(&out_dir).context("Could not create the clips folder")?;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
+    let out_path = out_dir.join(format!("clip_{stamp}.mp4"));
+
+    let output = ffmpeg_command(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i"])
+        .arg(&concat_path)
+        .args(["-c", "copy", "-movflags", "+faststart"])
+        .arg(&out_path)
+        .stdin(Stdio::null())
+        .output()
+        .context("Could not launch ffmpeg to save the clip")?;
+    if !output.status.success() {
+        bail!("Saving the clip failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+
+    Ok(path_str(&out_path))
+}
+
+/// Stops recording. Safe to call when nothing is running.
+pub fn stop_buffer() -> Result<()> {
+    let taken = RECORDER.lock().unwrap().take();
+    let Some(mut rec) = taken else { return Ok(()) };
+
+    if let Some(stdin) = rec.child.stdin.as_mut() {
+        let _ = stdin.write_all(b"q");
+        let _ = stdin.flush();
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while rec.child.try_wait()?.is_none() {
+        if Instant::now() > deadline {
+            let _ = rec.child.kill();
+            let _ = rec.child.wait();
+            break;
+        }
+        sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn is_buffering() -> bool {
+    RECORDER.lock().unwrap().is_some()
+}
+
+// ---- helpers ---------------------------------------------------------------
+
+fn read_segment_list(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Deletes only files Clipper made, never anything else in the folder.
+fn clear_buffer_files(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if matches!(path.extension().and_then(|e| e.to_str()), Some("ts" | "csv" | "txt")) {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+fn path_str(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
