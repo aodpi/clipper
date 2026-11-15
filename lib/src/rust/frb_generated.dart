@@ -6,6 +6,7 @@
 import 'api/notify.dart';
 import 'api/recorder.dart';
 import 'api/simple.dart';
+import 'api/thumbnail.dart';
 import 'api/toast.dart';
 
 import 'dart:async';
@@ -19,10 +20,10 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 /// Main entrypoint of the Rust API
 class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
+  RustLib._();
+
   @internal
   static final instance = RustLib._();
-
-  RustLib._();
 
   /// Initialize flutter_rust_bridge
   static Future<void> init({
@@ -72,7 +73,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1188041141;
+  int get rustContentHash => 745107585;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -84,6 +85,12 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<String> crateApiThumbnailCreateThumbnail({
+    required String ffmpegPath,
+    required String clipPath,
+    required String thumbPath,
+  });
+
   Future<String> crateApiRecorderDetectEncoder({required String ffmpegPath});
 
   String crateApiSimpleGreet({required String name});
@@ -126,6 +133,43 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   });
 
   @override
+  Future<String> crateApiThumbnailCreateThumbnail({
+    required String ffmpegPath,
+    required String clipPath,
+    required String thumbPath,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(ffmpegPath, serializer);
+          sse_encode_String(clipPath, serializer);
+          sse_encode_String(thumbPath, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_String,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+        constMeta: kCrateApiThumbnailCreateThumbnailConstMeta,
+        argValues: [ffmpegPath, clipPath, thumbPath],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiThumbnailCreateThumbnailConstMeta =>
+      const TaskConstMeta(
+        debugName: 'create_thumbnail',
+        argNames: ['ffmpegPath', 'clipPath', 'thumbPath'],
+      );
+
+  @override
   Future<String> crateApiRecorderDetectEncoder({required String ffmpegPath}) {
     return handler.executeNormal(
       NormalTask(
@@ -135,7 +179,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 1,
+            funcId: 2,
             port: port_,
           );
         },
@@ -152,8 +196,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiRecorderDetectEncoderConstMeta =>
       const TaskConstMeta(
-        debugName: "detect_encoder",
-        argNames: ["ffmpegPath"],
+        debugName: 'detect_encoder',
+        argNames: ['ffmpegPath'],
       );
 
   @override
@@ -163,7 +207,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 2)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 3)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -177,7 +221,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiSimpleGreetConstMeta =>
-      const TaskConstMeta(debugName: "greet", argNames: ["name"]);
+      const TaskConstMeta(debugName: 'greet', argNames: ['name']);
 
   @override
   Future<void> crateApiSimpleInitApp() {
@@ -188,7 +232,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -204,7 +248,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiSimpleInitAppConstMeta =>
-      const TaskConstMeta(debugName: "init_app", argNames: []);
+      const TaskConstMeta(debugName: 'init_app', argNames: []);
 
   @override
   bool crateApiRecorderIsBuffering() {
@@ -212,7 +256,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 4)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 5)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_bool,
@@ -226,7 +270,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiRecorderIsBufferingConstMeta =>
-      const TaskConstMeta(debugName: "is_buffering", argNames: []);
+      const TaskConstMeta(debugName: 'is_buffering', argNames: []);
 
   @override
   Future<String> crateApiRecorderSaveClip({required String outputDir}) {
@@ -238,7 +282,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -254,7 +298,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiRecorderSaveClipConstMeta =>
-      const TaskConstMeta(debugName: "save_clip", argNames: ["outputDir"]);
+      const TaskConstMeta(debugName: 'save_clip', argNames: ['outputDir']);
 
   @override
   Future<void> crateApiToastShow({
@@ -272,7 +316,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -288,8 +332,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiToastShowConstMeta => const TaskConstMeta(
-    debugName: "show",
-    argNames: ["title", "subtitle", "isError"],
+    debugName: 'show',
+    argNames: ['title', 'subtitle', 'isError'],
   );
 
   @override
@@ -305,7 +349,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_String(title, serializer);
           sse_encode_String(subtitle, serializer);
           sse_encode_bool(isError, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 7)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -319,8 +363,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiNotifyShowToastConstMeta => const TaskConstMeta(
-    debugName: "show_toast",
-    argNames: ["title", "subtitle", "isError"],
+    debugName: 'show_toast',
+    argNames: ['title', 'subtitle', 'isError'],
   );
 
   @override
@@ -343,7 +387,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 8,
+            funcId: 9,
             port: port_,
           );
         },
@@ -360,8 +404,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateApiRecorderStartBufferConstMeta =>
       const TaskConstMeta(
-        debugName: "start_buffer",
-        argNames: ["ffmpegPath", "bufferDir", "seconds", "fps", "encoder"],
+        debugName: 'start_buffer',
+        argNames: ['ffmpegPath', 'bufferDir', 'seconds', 'fps', 'encoder'],
       );
 
   @override
@@ -373,7 +417,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 10,
             port: port_,
           );
         },
@@ -389,7 +433,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   TaskConstMeta get kCrateApiRecorderStopBufferConstMeta =>
-      const TaskConstMeta(debugName: "stop_buffer", argNames: []);
+      const TaskConstMeta(debugName: 'stop_buffer', argNames: []);
 
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {

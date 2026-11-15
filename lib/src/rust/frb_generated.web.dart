@@ -9,6 +9,7 @@
 import 'api/notify.dart';
 import 'api/recorder.dart';
 import 'api/simple.dart';
+import 'api/thumbnail.dart';
 import 'api/toast.dart';
 
 import 'dart:async';

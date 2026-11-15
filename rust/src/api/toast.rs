@@ -1,26 +1,26 @@
-//! "Clip saved" notification: a small always-on-top toast that slides in at
-//! the top-right corner of the monitor you're playing on, then fades out.
-//!
-//! It's a plain Win32 window on its own thread, so it never takes focus from
-//! the game, ignores the mouse (clicks go through it), has no taskbar button,
-//! and shows even while the Flutter window is hidden or minimized.
-
+use std::cell::RefCell;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::Instant;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
-// Layout, in pixels at 100% scaling.
 const WIDTH: i32 = 340;
 const HEIGHT: i32 = 72;
-const MARGIN: i32 = 24; // gap from the screen's top and right edges
-const SLIDE: i32 = 28; // how far it slides in from the right
-const RADIUS: i32 = 14;
+const MARGIN: i32 = 24;
+const SLIDE: i32 = 28;
+const RADIUS: f32 = 10.0;
+const ICON: f32 = 36.0;
+
+type Rgb = (u8, u8, u8);
+const BACKGROUND: Rgb = (0x1C, 0x20, 0x28);
+const BORDER: Rgb = (0x34, 0x3A, 0x46);
+const ACCENT_OK: Rgb = (0x2F, 0x6B, 0xFF);
+const ACCENT_ERROR: Rgb = (0xE8, 0x83, 0x3A);
 
 // Timing, in seconds.
 const FADE_IN: f32 = 0.18;
@@ -83,7 +83,6 @@ fn window() -> Option<HWND> {
         .map(|h| h as HWND)
 }
 
-/// Creates the window and pumps its messages for the life of the app.
 unsafe fn run_window(tx: mpsc::Sender<Option<usize>>) {
     let class = wide("ClipperToast");
     let instance = GetModuleHandleW(null());
@@ -96,8 +95,6 @@ unsafe fn run_window(tx: mpsc::Sender<Option<usize>>) {
     RegisterClassExW(&wc);
 
     let hwnd = CreateWindowExW(
-        // On top of everything, fadeable, click-through, no taskbar button,
-        // never activated (so the game keeps focus).
         WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         class.as_ptr(),
         class.as_ptr(),
@@ -134,15 +131,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             animate(hwnd);
             0
         }
-        WM_PAINT => {
-            paint(hwnd);
-            0
-        }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
     }
 }
 
-/// Positions the toast on the monitor with the focused window (the game).
 unsafe fn begin(hwnd: HWND) {
     let monitor = MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY);
     let mut info: MONITORINFO = zeroed();
@@ -160,25 +152,25 @@ unsafe fn begin(hwnd: HWND) {
     let (w, h) = (px(WIDTH), px(HEIGHT));
     let x = info.rcMonitor.right - w - px(MARGIN);
     let y = info.rcMonitor.top + px(MARGIN);
-    {
+    let (title, subtitle, is_error) = {
         let mut toast = TOAST.lock().unwrap();
         toast.started = Some(Instant::now());
         (toast.x, toast.y, toast.w, toast.h, toast.scale) = (x, y, w, h, scale);
-    }
+        (toast.title.clone(), toast.subtitle.clone(), toast.is_error)
+    };
 
-    // Rounded corners. Windows owns the region after SetWindowRgn.
-    let region = CreateRoundRectRgn(0, 0, w + 1, h + 1, px(RADIUS * 2), px(RADIUS * 2));
-    SetWindowRgn(hwnd, region, 0);
-    SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
-    SetWindowPos(hwnd, HWND_TOPMOST, x + px(SLIDE), y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    InvalidateRect(hwnd, null(), 1);
+    let surface = render(w, h, scale, &title, &subtitle, is_error);
+    SURFACE.with(|s| *s.borrow_mut() = surface);
+
+    present(hwnd, x + px(SLIDE), y, w, h, 0);
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
     SetTimer(hwnd, TIMER_ID, 15, None);
 }
 
 unsafe fn animate(hwnd: HWND) {
-    let (started, x, y, scale) = {
+    let (started, x, y, w, h, scale) = {
         let toast = TOAST.lock().unwrap();
-        (toast.started, toast.x, toast.y, toast.scale)
+        (toast.started, toast.x, toast.y, toast.w, toast.h, toast.scale)
     };
     let Some(started) = started else { return };
     let t = started.elapsed().as_secs_f32();
@@ -197,41 +189,90 @@ unsafe fn animate(hwnd: HWND) {
         return;
     };
 
-    SetLayeredWindowAttributes(hwnd, 0, (opacity * 245.0) as u8, LWA_ALPHA);
     let offset = (SLIDE as f32 * scale * slide).round() as i32;
-    // Re-asserting HWND_TOPMOST each frame keeps it above games that also
-    // push themselves to the top.
-    SetWindowPos(hwnd, HWND_TOPMOST, x + offset, y, 0, 0, SWP_NOACTIVATE | SWP_NOSIZE | SWP_SHOWWINDOW);
+    present(hwnd, x + offset, y, w, h, (opacity * 255.0).round() as u8);
+    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
 }
 
-unsafe fn paint(hwnd: HWND) {
-    let (title, subtitle, is_error, w, h, scale) = {
-        let toast = TOAST.lock().unwrap();
-        (toast.title.clone(), toast.subtitle.clone(), toast.is_error, toast.w, toast.h, toast.scale)
-    };
+struct Surface {
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+}
+
+impl Drop for Surface {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+
+thread_local! {
+    static SURFACE: RefCell<Option<Surface>> = const { RefCell::new(None) };
+}
+
+/// Moves the toast to (x, y) and shows it at the given overall opacity.
+unsafe fn present(hwnd: HWND, x: i32, y: i32, w: i32, h: i32, alpha: u8) {
+    SURFACE.with(|s| {
+        let Some(surface) = &*s.borrow() else { return };
+        let dst = POINT { x, y };
+        let size = SIZE { cx: w, cy: h };
+        let src = POINT { x: 0, y: 0 };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: alpha,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        UpdateLayeredWindow(hwnd, null_mut(), &dst, &size, surface.dc, &src, 0, &blend, ULW_ALPHA);
+    });
+}
+
+unsafe fn render(w: i32, h: i32, scale: f32, title: &str, subtitle: &str, is_error: bool) -> Option<Surface> {
+    let hdc = CreateCompatibleDC(null_mut());
+    if hdc.is_null() {
+        return None;
+    }
+    let mut bmi: BITMAPINFO = zeroed();
+    bmi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h; // top-down
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB as _;
+    let mut bits = null_mut();
+    let bitmap = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
+    if bitmap.is_null() || bits.is_null() {
+        DeleteDC(hdc);
+        return None;
+    }
+    let old = SelectObject(hdc, bitmap);
+    let surface = Surface { dc: hdc, bitmap, old };
+    let len = (w * h) as usize;
+
     let px = |v: i32| (v as f32 * scale).round() as i32;
+    let accent = if is_error { ACCENT_ERROR } else { ACCENT_OK };
 
-    let mut ps: PAINTSTRUCT = zeroed();
-    let hdc = BeginPaint(hwnd, &mut ps);
-
-    // Background
-    let background = CreateSolidBrush(rgb(0x1C, 0x20, 0x28));
-    FillRect(hdc, &RECT { left: 0, top: 0, right: w, bottom: h }, background);
-    DeleteObject(background);
-
-    // Icon disc: blue for saved, orange for errors
-    let accent = if is_error { rgb(0xE8, 0x83, 0x3A) } else { rgb(0x2F, 0x6B, 0xFF) };
-    let disc = CreateSolidBrush(accent);
-    let old_brush = SelectObject(hdc, disc);
-    let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
-    let d = px(36);
-    let (ix, iy) = (px(18), (h - d) / 2);
-    Ellipse(hdc, ix, iy, ix + d, iy + d);
-    SelectObject(hdc, old_brush);
-    SelectObject(hdc, old_pen);
-    DeleteObject(disc);
+    // Background + anti-aliased icon disc (blue for saved, orange for errors).
+    let d = (ICON * scale).round();
+    let r = d / 2.0;
+    let (cx, cy) = ((18.0 * scale).round() + r, (h as f32 / 2.0).round());
+    {
+        let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, len);
+        for y in 0..h {
+            for x in 0..w {
+                let dist = (x as f32 + 0.5 - cx).hypot(y as f32 + 0.5 - cy);
+                let cover = (r - dist + 0.5).clamp(0.0, 1.0);
+                pixels[(y * w + x) as usize] = pack(mix(BACKGROUND, accent, cover), 255);
+            }
+        }
+    }
 
     SetBkMode(hdc, TRANSPARENT.try_into().unwrap());
+    let (ix, iy, d) = ((cx - r) as i32, (cy - r) as i32, d as i32);
 
     // Icon glyph (Segoe MDL2 Assets ships with Windows 10 and 11)
     let icon_font = font(px(16), false, "Segoe MDL2 Assets");
@@ -259,10 +300,56 @@ unsafe fn paint(hwnd: HWND) {
     DeleteObject(icon_font);
     DeleteObject(title_font);
     DeleteObject(subtitle_font);
-    EndPaint(hwnd, &ps);
+    GdiFlush();
+
+    let radius = RADIUS * scale;
+    let stroke = scale.max(1.0).round();
+    let (wf, hf) = (w as f32, h as f32);
+    let pixels = std::slice::from_raw_parts_mut(bits as *mut u32, len);
+    for y in 0..h {
+        for x in 0..w {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            let i = (y * w + x) as usize;
+            let outer = round_rect_coverage(fx, fy, 0.0, 0.0, wf, hf, radius);
+            if outer <= 0.0 {
+                pixels[i] = 0;
+                continue;
+            }
+            let inner = round_rect_coverage(fx, fy, stroke, stroke, wf - stroke, hf - stroke, radius - stroke);
+            let color = mix(unpack(pixels[i]), BORDER, 1.0 - inner);
+            pixels[i] = premultiply(color, outer);
+        }
+    }
+
+    Some(surface)
 }
 
-// ---- helpers ---------------------------------------------------------------
+fn round_rect_coverage(x: f32, y: f32, left: f32, top: f32, right: f32, bottom: f32, radius: f32) -> f32 {
+    let radius = radius.max(0.0);
+    let (cx, cy) = ((left + right) / 2.0, (top + bottom) / 2.0);
+    let qx = (x - cx).abs() - ((right - left) / 2.0 - radius);
+    let qy = (y - cy).abs() - ((bottom - top) / 2.0 - radius);
+    let dist = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - radius;
+    (0.5 - dist).clamp(0.0, 1.0)
+}
+
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let lerp = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round() as u8;
+    (lerp(a.0, b.0), lerp(a.1, b.1), lerp(a.2, b.2))
+}
+
+fn pack((r, g, b): Rgb, a: u8) -> u32 {
+    u32::from(b) | (u32::from(g) << 8) | (u32::from(r) << 16) | (u32::from(a) << 24)
+}
+
+fn unpack(p: u32) -> Rgb {
+    ((p >> 16) as u8, (p >> 8) as u8, p as u8)
+}
+
+fn premultiply((r, g, b): Rgb, alpha: f32) -> u32 {
+    let m = |c: u8| (c as f32 * alpha).round() as u8;
+    pack((m(r), m(g), m(b)), (alpha * 255.0).round() as u8)
+}
 
 unsafe fn font(height: i32, bold: bool, face: &str) -> HFONT {
     let face = wide(face);

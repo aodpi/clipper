@@ -45,6 +45,9 @@ dependencies:
   flutter_riverpod: ^3.5.0
   flutter_hooks: ^0.21.4
   auto_route: ^11.2.0
+  riverpod_annotation: ^4.0.8
+  hooks_riverpod: ^3.5.0
+  talker_riverpod_logger: ^5.2.0
 
 dev_dependencies:
   flutter_test:
@@ -60,6 +63,7 @@ dev_dependencies:
     sdk: flutter
   auto_route_generator: ^10.6.0
   build_runner: ^2.16.1
+  riverpod_generator: ^4.0.10
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

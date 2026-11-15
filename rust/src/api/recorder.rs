@@ -10,11 +10,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-/// Hides the ffmpeg console window.
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Length of each ring-buffer segment. One keyframe per segment.
 const SEGMENT_SECONDS: u32 = 1;
 
 struct Recorder {
@@ -33,8 +31,6 @@ fn ffmpeg_command(ffmpeg: &Path) -> Command {
     cmd
 }
 
-/// Returns the first hardware H.264 encoder that works on this PC
-/// (NVIDIA, then AMD, then Intel), or `libx264` (CPU) as a fallback.
 pub fn detect_encoder(ffmpeg_path: String) -> String {
     for encoder in ["h264_nvenc", "h264_amf", "h264_qsv"] {
         let works = ffmpeg_command(Path::new(&ffmpeg_path))
@@ -55,7 +51,6 @@ pub fn detect_encoder(ffmpeg_path: String) -> String {
     "libx264".to_string()
 }
 
-/// Starts recording the primary monitor into a rolling buffer of `seconds`.
 pub fn start_buffer(
     ffmpeg_path: String,
     buffer_dir: String,
@@ -104,7 +99,7 @@ pub fn start_buffer(
 
     args.extend([
         "-g".into(), gop.to_string(),
-        "-an".into(), // audio comes in milestone 2 (WASAPI loopback)
+        "-an".into(),
         "-f".into(), "segment".into(),
         "-segment_time".into(), SEGMENT_SECONDS.to_string(),
         "-segment_wrap".into(), wrap.to_string(),
@@ -119,13 +114,12 @@ pub fn start_buffer(
     let log = File::create(dir.join("ffmpeg.log")).context("Could not create ffmpeg.log")?;
     let mut child = ffmpeg_command(&ffmpeg)
         .args(&args)
-        .stdin(Stdio::piped()) // lets us send "q" for a clean shutdown
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log))
         .spawn()
         .context("Could not launch ffmpeg")?;
 
-    // Fail fast if ffmpeg rejects the settings (bad encoder, no display, etc.).
     sleep(Duration::from_millis(1500));
     if let Some(status) = child.try_wait()? {
         let details = fs::read_to_string(dir.join("ffmpeg.log")).unwrap_or_default();
@@ -136,9 +130,6 @@ pub fn start_buffer(
     Ok(())
 }
 
-/// Saves the last `seconds` of gameplay as an MP4 in `output_dir`
-/// and returns the file's path. Takes up to ~1 s, because it waits
-/// for the segment being recorded right now so the clip includes it.
 pub fn save_clip(output_dir: String) -> Result<String> {
     let (ffmpeg, dir, seconds) = {
         let mut guard = RECORDER.lock().unwrap();

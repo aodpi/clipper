@@ -10,12 +10,9 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 // These functions are ignored because they are not marked as `pub`: `clear_buffer_files`, `ffmpeg_command`, `path_str`, `read_segment_list`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Recorder`
 
-/// Returns the first hardware H.264 encoder that works on this PC
-/// (NVIDIA, then AMD, then Intel), or `libx264` (CPU) as a fallback.
 Future<String> detectEncoder({required String ffmpegPath}) =>
     RustLib.instance.api.crateApiRecorderDetectEncoder(ffmpegPath: ffmpegPath);
 
-/// Starts recording the primary monitor into a rolling buffer of `seconds`.
 Future<void> startBuffer({
   required String ffmpegPath,
   required String bufferDir,
@@ -30,9 +27,6 @@ Future<void> startBuffer({
   encoder: encoder,
 );
 
-/// Saves the last `seconds` of gameplay as an MP4 in `output_dir`
-/// and returns the file's path. Takes up to ~1 s, because it waits
-/// for the segment being recorded right now so the clip includes it.
 Future<String> saveClip({required String outputDir}) =>
     RustLib.instance.api.crateApiRecorderSaveClip(outputDir: outputDir);
 
