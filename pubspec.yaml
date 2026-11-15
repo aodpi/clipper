@@ -48,7 +48,10 @@ dependencies:
   riverpod_annotation: ^4.0.8
   hooks_riverpod: ^3.5.0
   talker_riverpod_logger: ^5.2.0
-
+  media_kit: ^1.2.6
+  media_kit_video: ^2.0.1
+  media_kit_libs_video: ^1.0.7
+  share_plus: ^13.3.1
 dev_dependencies:
   flutter_test:
     sdk: flutter

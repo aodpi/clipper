@@ -1,8 +1,10 @@
 import 'dart:io';
 
-import 'package:auto_route/annotations.dart';
+import 'package:auto_route/auto_route.dart';
+import 'package:clipper/src/core/app_router.dart';
 import 'package:clipper/src/models/models.dart';
 import 'package:clipper/src/providers/app_init_controller.dart';
+import 'package:clipper/src/providers/clips_controller.dart';
 import 'package:clipper/src/rust/api/notify.dart';
 import 'package:clipper/src/rust/api/recorder.dart';
 import 'package:clipper/src/rust/api/thumbnail.dart';
@@ -23,9 +25,9 @@ class HomePage extends HookConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final encoder = useState<String?>(null);
-    final buffering = useState(true);
+    final buffering = useState(isBuffering());
     final saving = useState(false);
-    final clips = useState<List<GameClip>>(const []);
+    final clips = ref.watch(clipsControllerProvider);
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -43,11 +45,14 @@ class HomePage extends HookConsumerWidget {
 
     Future<void> stop() async {
       await stopBuffer();
-      if (context.mounted) buffering.value = false;
+      if (context.mounted) {
+        buffering.value = isBuffering();
+      }
     }
 
     Future<void> start() async {
       final enc = encoder.value;
+
       if (enc == null) {
         return;
       }
@@ -61,7 +66,7 @@ class HomePage extends HookConsumerWidget {
           fps: _fps,
           encoder: enc,
         );
-        if (context.mounted) buffering.value = true;
+        if (context.mounted) buffering.value = isBuffering();
       } catch (e) {
         show('Couldn\'t start the replay buffer: $e');
       }
@@ -89,15 +94,20 @@ class HomePage extends HookConsumerWidget {
           return;
         }
 
-        clips.value = [
-          GameClip(path: path, thumbPath: thumbPath),
-          ...clips.value,
-        ];
+        ref
+            .read(clipsControllerProvider.notifier)
+            .add(GameClip(path: path, thumbPath: thumbPath));
         showToast(title: 'Clipper', subtitle: 'Clip Saved', isError: false);
       } catch (e) {
-        show('Couldn\'t save the clip: $e');
+        showToast(
+          title: 'Clipper',
+          subtitle: 'Couldn\'t save the clip: $e',
+          isError: true,
+        );
       } finally {
-        if (context.mounted) saving.value = false;
+        if (context.mounted) {
+          saving.value = false;
+        }
       }
     }
 
@@ -166,29 +176,128 @@ class HomePage extends HookConsumerWidget {
             Text('Clips', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Expanded(
-              child: clips.value.isEmpty
-                  ? Center(
-                      child: Text(
-                        'Saved clips show up here. They’re stored in\n${controller.requireValue.clipsDir}',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: scheme.onSurfaceVariant),
+              child: switch (clips) {
+                AsyncData(value: final list) when list.isEmpty => Center(
+                  child: Text(
+                    'Saved clips show up here. They’re stored in\n${controller.requireValue.clipsDir}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+                AsyncData(value: final list) => GridView.builder(
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 320,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 1.3,
+                  ),
+                  itemCount: list.length,
+                  itemBuilder: (context, i) => _ClipCard(clip: list[i]),
+                ),
+                AsyncError(:final error) => Center(
+                  child: Text(
+                    'Couldn\'t load your clips: $error',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: scheme.error),
+                  ),
+                ),
+                _ => const Center(child: CircularProgressIndicator()),
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ClipCard extends HookConsumerWidget {
+  const _ClipCard({required this.clip});
+
+  final GameClip clip;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final hovered = useState(false);
+    final thumb = ref.watch(
+      clipThumbnailProvider(clipPath: clip.path, thumbPath: clip.thumbPath),
+    );
+    final placeholder = Icon(
+      Icons.movie_outlined,
+      size: 40,
+      color: scheme.onSurfaceVariant,
+    );
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      margin: EdgeInsets.zero,
+      child: InkWell(
+        onTap: () => context.router.push(ClipPlayerRoute(clip: clip)),
+        onHover: (value) => hovered.value = value,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ColoredBox(
+                    color: scheme.surfaceContainerHighest,
+                    child: switch (thumb) {
+                      AsyncData(value: final path) => Image.file(
+                        File(path),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => placeholder,
                       ),
-                    )
-                  : ListView.builder(
-                      itemCount: clips.value.length,
-                      itemBuilder: (context, i) {
-                        final clip = clips.value[i];
-                        return ListTile(
-                          leading: Image.file(File(clip.thumbPath)),
-                          title: Text(p.basename(clip.path)),
-                          subtitle: const Text('Show in folder'),
-                          onTap: () => Process.run('explorer.exe', [
-                            '/select,',
-                            clip.path,
-                          ]),
-                        );
-                      },
+                      AsyncError() => placeholder,
+                      _ => const Center(
+                        child: SizedBox.square(
+                          dimension: 24,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      ),
+                    },
+                  ),
+                  AnimatedOpacity(
+                    opacity: hovered.value ? 1 : 0,
+                    duration: const Duration(milliseconds: 150),
+                    child: const Center(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black45,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Padding(
+                          padding: EdgeInsets.all(6),
+                          child: Icon(Icons.play_arrow, color: Colors.white),
+                        ),
+                      ),
                     ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(left: 12, right: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      p.basenameWithoutExtension(clip.path),
+                      style: theme.textTheme.bodyMedium,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Show in folder',
+                    icon: const Icon(Icons.folder_open, size: 20),
+                    onPressed: () =>
+                        Process.run('explorer.exe', ['/select,', clip.path]),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

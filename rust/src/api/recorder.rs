@@ -2,34 +2,27 @@ use anyhow::{anyhow, bail, Context, Result};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-#[cfg(windows)]
-use std::os::windows::process::CommandExt;
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+use crate::api::ffmpeg_command::{ffmpeg_command, spawn_tied};
+use crate::api::loopback::Loopback;
 
 const SEGMENT_SECONDS: u32 = 1;
 
 struct Recorder {
     child: Child,
+    /// System audio feeding ffmpeg over local sockets; None if it couldn't be
+    /// opened. Must outlive `child` (see stop_buffer).
+    _audio: Option<Loopback>,
     ffmpeg: PathBuf,
     buffer_dir: PathBuf,
     seconds: u32,
 }
 
 static RECORDER: Mutex<Option<Recorder>> = Mutex::new(None);
-
-fn ffmpeg_command(ffmpeg: &Path) -> Command {
-    let mut cmd = Command::new(ffmpeg);
-    #[cfg(windows)]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    cmd
-}
 
 pub fn detect_encoder(ffmpeg_path: String) -> String {
     for encoder in ["h264_nvenc", "h264_amf", "h264_qsv"] {
@@ -72,11 +65,30 @@ pub fn start_buffer(
     let wrap = keep + 4; // extra files so we never read one ffmpeg is rewriting
     let gop = fps * SEGMENT_SECONDS;
 
+    let mut log = File::create(dir.join("ffmpeg.log")).context("Could not create ffmpeg.log")?;
+
+    // System audio is best effort: without an output device we still record video.
+    let audio = match Loopback::start() {
+        Ok((a, report)) => {
+            for line in report {
+                let _ = writeln!(log, "{line}");
+            }
+            Some(a)
+        }
+        Err(e) => {
+            let _ = writeln!(log, "audio disabled: {e:#}");
+            None
+        }
+    };
+
     let mut args: Vec<String> = vec![
         "-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(),
         "-f".into(), "lavfi".into(),
         "-i".into(), format!("ddagrab=output_idx=0:framerate={fps}"),
     ];
+    if let Some(a) = &audio {
+        args.extend(a.ffmpeg_args());
+    }
 
     // ddagrab outputs frames that live on the GPU (D3D11). NVENC and AMF take
     // them directly; QSV needs them mapped; the CPU encoder needs them downloaded.
@@ -99,7 +111,13 @@ pub fn start_buffer(
 
     args.extend([
         "-g".into(), gop.to_string(),
-        "-an".into(),
+    ]);
+    if audio.is_some() {
+        args.extend(["-c:a", "aac", "-b:a", "160k"].map(String::from));
+    } else {
+        args.push("-an".into());
+    }
+    args.extend([
         "-f".into(), "segment".into(),
         "-segment_time".into(), SEGMENT_SECONDS.to_string(),
         "-segment_wrap".into(), wrap.to_string(),
@@ -111,14 +129,14 @@ pub fn start_buffer(
         path_str(&dir.join("seg%03d.ts")),
     ]);
 
-    let log = File::create(dir.join("ffmpeg.log")).context("Could not create ffmpeg.log")?;
-    let mut child = ffmpeg_command(&ffmpeg)
-        .args(&args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::from(log))
-        .spawn()
-        .context("Could not launch ffmpeg")?;
+    let mut child = spawn_tied(
+        ffmpeg_command(&ffmpeg)
+            .args(&args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::from(log)),
+    )
+    .context("Could not launch ffmpeg")?;
 
     sleep(Duration::from_millis(1500));
     if let Some(status) = child.try_wait()? {
@@ -126,7 +144,7 @@ pub fn start_buffer(
         bail!("ffmpeg stopped right away ({status}): {}", details.trim());
     }
 
-    *guard = Some(Recorder { child, ffmpeg, buffer_dir: dir, seconds });
+    *guard = Some(Recorder { child, _audio: audio, ffmpeg, buffer_dir: dir, seconds });
     Ok(())
 }
 
@@ -192,6 +210,9 @@ pub fn stop_buffer() -> Result<()> {
     let taken = RECORDER.lock().unwrap().take();
     let Some(mut rec) = taken else { return Ok(()) };
 
+    // The audio capture (rec._audio) is dropped when `rec` goes out of scope,
+    // i.e. after ffmpeg has exited and closed its sockets, so no audio thread
+    // is left blocked writing to it.
     if let Some(stdin) = rec.child.stdin.as_mut() {
         let _ = stdin.write_all(b"q");
         let _ = stdin.flush();

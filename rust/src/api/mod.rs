@@ -3,3 +3,7 @@ pub mod recorder;
 pub mod toast;
 pub mod notify;
 pub mod thumbnail;
+pub mod ffmpeg_command;
+pub mod trim;
+pub mod clipboard;
+pub mod loopback;

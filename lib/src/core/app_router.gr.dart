@@ -27,6 +27,53 @@ class AppInitRoute extends PageRouteInfo<void> {
 }
 
 /// generated route for
+/// [ClipPlayerPage]
+class ClipPlayerRoute extends PageRouteInfo<ClipPlayerRouteArgs> {
+  ClipPlayerRoute({
+    Key? key,
+    required GameClip clip,
+    List<PageRouteInfo>? children,
+  }) : super(
+         ClipPlayerRoute.name,
+         args: ClipPlayerRouteArgs(key: key, clip: clip),
+         initialChildren: children,
+       );
+
+  static const String name = 'ClipPlayerRoute';
+
+  static PageInfo page = PageInfo(
+    name,
+    builder: (data) {
+      final args = data.argsAs<ClipPlayerRouteArgs>();
+      return ClipPlayerPage(key: args.key, clip: args.clip);
+    },
+  );
+}
+
+class ClipPlayerRouteArgs {
+  const ClipPlayerRouteArgs({this.key, required this.clip});
+
+  final Key? key;
+
+  final GameClip clip;
+
+  @override
+  String toString() {
+    return 'ClipPlayerRouteArgs{key: $key, clip: $clip}';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! ClipPlayerRouteArgs) return false;
+    return key == other.key && clip == other.clip;
+  }
+
+  @override
+  int get hashCode => key.hashCode ^ clip.hashCode;
+}
+
+/// generated route for
 /// [HomePage]
 class HomeRoute extends PageRouteInfo<void> {
   const HomeRoute({List<PageRouteInfo>? children})

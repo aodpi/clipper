@@ -69,6 +69,7 @@ class AppInitController extends _$AppInitController {
       clipsDir: clipsDir,
       saveHotKey: saveHotKey,
       encoder: detected,
+      isBuffering: isBuffering(),
     );
   }
 }
@@ -80,10 +81,12 @@ class AppInitState {
     required this.clipsDir,
     required this.saveHotKey,
     required this.encoder,
+    required this.isBuffering,
   });
 
   final String ffmpegPath;
   final String clipsDir;
   final HotKey saveHotKey;
   final String encoder;
+  final bool isBuffering;
 }

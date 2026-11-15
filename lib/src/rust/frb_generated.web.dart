@@ -6,11 +6,13 @@
 // Static analysis wrongly picks the IO variant, thus ignore this
 // ignore_for_file: argument_type_not_assignable
 
+import 'api/clipboard.dart';
 import 'api/notify.dart';
 import 'api/recorder.dart';
 import 'api/simple.dart';
 import 'api/thumbnail.dart';
 import 'api/toast.dart';
+import 'api/trim.dart';
 
 import 'dart:async';
 import 'dart:convert';

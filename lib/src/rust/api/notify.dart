@@ -7,8 +7,6 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-/// Shows the always-on-top notification in the top-right corner of the
-/// screen the user is playing on. Returns immediately.
 void showToast({
   required String title,
   required String subtitle,
