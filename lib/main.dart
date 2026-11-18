@@ -1,7 +1,6 @@
 import 'package:clipper/src/core/app_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:talker_riverpod_logger/talker_riverpod_logger.dart';
 
@@ -11,7 +10,6 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
   MediaKit.ensureInitialized();
-  await hotKeyManager.unregisterAll();
   runApp(
     ProviderScope(
       observers: [TalkerRiverpodObserver()],

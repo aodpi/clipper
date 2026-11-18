@@ -7,6 +7,7 @@ import 'package:clipper/src/providers/clips_controller.dart';
 import 'package:clipper/src/rust/api/clipboard.dart';
 import 'package:clipper/src/rust/api/thumbnail.dart';
 import 'package:clipper/src/rust/api/trim.dart';
+import 'package:clipper/src/widgets/discord_export_dialog.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hooks/flutter_hooks.dart';
 import 'package:hooks_riverpod/hooks_riverpod.dart';
@@ -14,7 +15,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path/path.dart' as p;
-import 'package:share_plus/share_plus.dart';
 
 @RoutePage()
 class ClipPlayerPage extends HookConsumerWidget {
@@ -37,18 +37,15 @@ class ClipPlayerPage extends HookConsumerWidget {
       initialData: Duration.zero,
     );
 
-    // Trim range in milliseconds. A null end means "until the end of the clip".
     final trimStart = useState(0.0);
     final trimEnd = useState<double?>(null);
     final trimming = useState(false);
-    final sharing = useState(false);
 
     useEffect(() {
       player.open(Media(clip.path));
       return player.dispose;
     }, [player]);
 
-    // Keep playback inside the trim range so the user previews what they'll get.
     useEffect(() {
       final sub = player.stream.position.listen((pos) {
         final end = trimEnd.value;
@@ -131,26 +128,6 @@ class ClipPlayerPage extends HookConsumerWidget {
       }
     }
 
-    Future<void> share(BuildContext buttonContext) async {
-      if (sharing.value) return;
-      sharing.value = true;
-      final box = buttonContext.findRenderObject() as RenderBox?;
-      try {
-        await SharePlus.instance.share(
-          ShareParams(
-            files: [XFile(clip.path, mimeType: 'video/mp4')],
-            sharePositionOrigin: box == null
-                ? null
-                : box.localToGlobal(Offset.zero) & box.size,
-          ),
-        );
-      } catch (e) {
-        show('Couldn\'t share the clip: $e');
-      } finally {
-        if (context.mounted) sharing.value = false;
-      }
-    }
-
     Future<void> copy() async {
       try {
         await copyFileToClipboard(path: clip.path);
@@ -181,16 +158,26 @@ class ClipPlayerPage extends HookConsumerWidget {
                     Process.run('explorer.exe', ['/select,', clip.path]),
               ),
               IconButton(
+                tooltip: 'Export for Discord',
+                icon: const Icon(Icons.send),
+                onPressed: ready
+                    ? () async {
+                        await player.pause();
+                        if (!context.mounted) return;
+                        await showDiscordExportDialog(
+                          context,
+                          clip: clip,
+                          startMs: startMs.round(),
+                          endMs: endMs.round(),
+                          isTrimmed: isTrimmed,
+                        );
+                      }
+                    : null,
+              ),
+              IconButton(
                 tooltip: 'Copy clip',
                 icon: const Icon(Icons.copy),
                 onPressed: copy,
-              ),
-              Builder(
-                builder: (buttonContext) => IconButton(
-                  tooltip: 'Share',
-                  icon: const Icon(Icons.share),
-                  onPressed: sharing.value ? null : () => share(buttonContext),
-                ),
               ),
               const SizedBox(width: 8),
             ],
@@ -251,7 +238,7 @@ class ClipPlayerPage extends HookConsumerWidget {
                             Text('Trim', style: theme.textTheme.titleSmall),
                             const Spacer(),
                             Text(
-                              '${_format(startMs)} – ${_format(endMs)}'
+                              '${_format(startMs)} - ${_format(endMs)}'
                               '  (${_format(endMs - startMs)})',
                               style: TextStyle(color: scheme.onSurfaceVariant),
                             ),

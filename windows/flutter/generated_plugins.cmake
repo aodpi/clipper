@@ -3,9 +3,10 @@
 #
 
 list(APPEND FLUTTER_PLUGIN_LIST
+  file_selector_windows
+  irondash_engine_context
   media_kit_libs_windows_video
-  url_launcher_windows
-  share_plus
+  super_native_extensions
   media_kit_video
 )
 

@@ -7,3 +7,4 @@ pub mod ffmpeg_command;
 pub mod trim;
 pub mod clipboard;
 pub mod loopback;
+pub mod discord;
