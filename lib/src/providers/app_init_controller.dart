@@ -1,19 +1,17 @@
 import 'dart:io';
 
+import 'package:clipper/src/providers/app_tray.dart';
+import 'package:clipper/src/providers/settings_controller.dart';
 import 'package:clipper/src/rust/api/recorder.dart';
-import 'package:flutter/services.dart';
-import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
-import 'package:window_manager/window_manager.dart';
 
 part 'app_init_controller.g.dart';
 
 @Riverpod(keepAlive: true)
 class AppInitController extends _$AppInitController {
-  static const _bufferSeconds = 30;
   static const _fps = 60;
 
   @override
@@ -29,18 +27,12 @@ class AppInitController extends _$AppInitController {
       'Clipper',
     );
 
-    final saveHotKey = HotKey(
-      key: PhysicalKeyboardKey.f8,
-      modifiers: [HotKeyModifier.alt],
-      scope: HotKeyScope.system,
-    );
+    // Read once: later changes are applied by the home page, without
+    // re-running startup (encoder detection etc.).
+    final settings = await ref.read(settingsControllerProvider.future);
 
-    WindowManager.instance.getCurrent()?.addListener((event) async {
-      if (event is WindowCloseRequestedEvent) {
-        await hotKeyManager.unregisterAll();
-        await stopBuffer();
-      }
-    });
+    // Tray icon + close button handling (incl. stopping the recorder on quit).
+    ref.read(appTrayProvider);
 
     if (!File(ffmpegPath).existsSync()) {
       throw ErrorDescription(
@@ -56,7 +48,7 @@ class AppInitController extends _$AppInitController {
       await startBuffer(
         ffmpegPath: ffmpegPath,
         bufferDir: p.join(tmp.path, 'clipper_buffer'),
-        seconds: _bufferSeconds,
+        seconds: settings.bufferSeconds,
         fps: _fps,
         encoder: detected,
       );
@@ -67,7 +59,6 @@ class AppInitController extends _$AppInitController {
     return AppInitState(
       ffmpegPath: ffmpegPath,
       clipsDir: clipsDir,
-      saveHotKey: saveHotKey,
       encoder: detected,
       isBuffering: isBuffering(),
     );
@@ -79,14 +70,12 @@ class AppInitState {
   const new({
     required this.ffmpegPath,
     required this.clipsDir,
-    required this.saveHotKey,
     required this.encoder,
     required this.isBuffering,
   });
 
   final String ffmpegPath;
   final String clipsDir;
-  final HotKey saveHotKey;
   final String encoder;
   final bool isBuffering;
 }

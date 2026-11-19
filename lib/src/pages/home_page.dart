@@ -5,6 +5,7 @@ import 'package:clipper/src/core/app_router.dart';
 import 'package:clipper/src/models/models.dart';
 import 'package:clipper/src/providers/app_init_controller.dart';
 import 'package:clipper/src/providers/clips_controller.dart';
+import 'package:clipper/src/providers/settings_controller.dart';
 import 'package:clipper/src/rust/api/notify.dart';
 import 'package:clipper/src/rust/api/recorder.dart';
 import 'package:clipper/src/rust/api/thumbnail.dart';
@@ -19,7 +20,6 @@ import 'package:path_provider/path_provider.dart';
 class HomePage extends HookConsumerWidget {
   const HomePage({super.key});
 
-  static const _bufferSeconds = 30;
   static const _fps = 60;
 
   @override
@@ -28,6 +28,11 @@ class HomePage extends HookConsumerWidget {
     final buffering = useState(isBuffering());
     final saving = useState(false);
     final clips = ref.watch(clipsControllerProvider);
+    final settings = ref.watch(settingsControllerProvider).requireValue;
+    final bufferLabel = describeSeconds(settings.bufferSeconds);
+    // Buffer restarts run one after another, so quick setting changes
+    // can't start two recorders at once.
+    final restartQueue = useRef<Future<void>>(Future.value());
 
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -62,7 +67,10 @@ class HomePage extends HookConsumerWidget {
         await startBuffer(
           ffmpegPath: ffmpegPath,
           bufferDir: p.join(tmp.path, 'clipper_buffer'),
-          seconds: _bufferSeconds,
+          seconds: ref
+              .read(settingsControllerProvider)
+              .requireValue
+              .bufferSeconds,
           fps: _fps,
           encoder: enc,
         );
@@ -111,25 +119,71 @@ class HomePage extends HookConsumerWidget {
       }
     }
 
-    useEffect(() {
-      Future<void> init() async {
+    // A new record time only takes effect when the buffer is restarted.
+    ref.listen(
+      settingsControllerProvider.select((s) => s.value?.bufferSeconds),
+      (previous, next) {
+        if (previous == null || next == null || previous == next) return;
+        restartQueue.value = restartQueue.value.then((_) async {
+          if (!isBuffering()) return;
+          await stop();
+          await start();
+        });
+      },
+    );
+
+    Future<void> registerSaveHotKey() async {
+      final hotKey = ref
+          .read(settingsControllerProvider)
+          .requireValue
+          .saveHotKey;
+      try {
         await hotKeyManager.register(
-          controller.requireValue.saveHotKey,
+          hotKey,
           keyDownHandler: (_) => saveLatestClip(),
         );
-        encoder.value = controller.requireValue.encoder;
+      } catch (_) {
+        show(
+          'Couldn\'t register ${describeHotKey(hotKey)}. Another app may be '
+          'using it. Pick a different shortcut in Settings.',
+        );
       }
+    }
 
-      init();
+    // Off while the settings page records a new shortcut; back on (with
+    // whatever is saved by then) when it's done.
+    ref.listen(hotKeyCaptureProvider, (_, capturing) {
+      if (capturing) {
+        hotKeyManager.unregister(AppSettings.defaultSaveHotKey);
+      } else {
+        registerSaveHotKey();
+      }
+    });
+
+    useEffect(() {
+      encoder.value = controller.requireValue.encoder;
+      registerSaveHotKey();
 
       return () async {
         await stopBuffer();
-        hotKeyManager.unregister(controller.requireValue.saveHotKey);
+        // Unregistering only looks at the identifier, which every
+        // save-clip hotkey shares.
+        hotKeyManager.unregister(AppSettings.defaultSaveHotKey);
       };
     }, const []);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Clipper')),
+      appBar: AppBar(
+        title: const Text('Clipper'),
+        actions: [
+          IconButton(
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: () => context.router.push(const SettingsRoute()),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(
@@ -147,12 +201,13 @@ class HomePage extends HookConsumerWidget {
                 ),
                 title: Text(
                   buffering.value
-                      ? 'Recording the last $_bufferSeconds seconds'
+                      ? 'Recording the last $bufferLabel'
                       : 'Replay buffer is off',
                 ),
                 subtitle: Text(
                   'Encoder: ${encoder.value ?? 'checking…'}\n'
-                  'Press Alt+F8 in game to save a clip',
+                  'Press ${describeHotKey(settings.saveHotKey)} in game to '
+                  'save a clip',
                 ),
                 isThreeLine: true,
               ),
@@ -168,9 +223,7 @@ class HomePage extends HookConsumerWidget {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.content_cut),
-              label: Text(
-                saving.value ? 'Saving…' : 'Save last $_bufferSeconds seconds',
-              ),
+              label: Text(saving.value ? 'Saving…' : 'Save last $bufferLabel'),
             ),
             const SizedBox(height: 16),
             Text('Clips', style: theme.textTheme.titleMedium),

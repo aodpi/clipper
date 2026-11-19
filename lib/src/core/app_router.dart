@@ -12,5 +12,6 @@ class AppRouter extends RootStackRouter {
     AutoRoute(page: AppInitRoute.page, initial: true),
     AutoRoute(page: HomeRoute.page),
     AutoRoute(page: ClipPlayerRoute.page),
+    AutoRoute(page: SettingsRoute.page),
   ];
 }

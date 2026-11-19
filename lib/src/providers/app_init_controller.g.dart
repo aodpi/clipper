@@ -33,7 +33,7 @@ final class AppInitControllerProvider
   AppInitController create() => AppInitController();
 }
 
-String _$appInitControllerHash() => r'889380f5ace8dfcd8a260480ce7698416f77ebeb';
+String _$appInitControllerHash() => r'934700f81b9548b34c902159e348be92634ccfd2';
 
 abstract class _$AppInitController extends $AsyncNotifier<AppInitState> {
   FutureOr<AppInitState> build();
