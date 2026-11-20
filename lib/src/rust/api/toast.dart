@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `animate`, `begin`, `draw_text`, `font`, `mix`, `pack`, `premultiply`, `present`, `render`, `rgb`, `round_rect_coverage`, `run_window`, `unpack`, `wide`, `window`, `wnd_proc`
+// These functions are ignored because they are not marked as `pub`: `animate`, `begin`, `draw_text`, `font`, `measure_subtitle`, `mix`, `pack`, `premultiply`, `present`, `render`, `rgb`, `round_rect_coverage`, `run_window`, `text_columns`, `unpack`, `wide`, `window`, `wnd_proc`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Surface`, `Toast`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `drop`
 

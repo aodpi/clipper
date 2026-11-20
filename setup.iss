@@ -3,7 +3,7 @@
 ; Non-commercial use only.
 
 #define MyAppName "Clipper"
-#define MyAppVersion "0.2.0"
+#define MyAppVersion "0.1.1"
 #define MyAppPublisher "aodpi"
 #define MyAppURL "https://github.com/aodpi/clipper"
 #define MyAppExeName "clipper.exe"
@@ -37,7 +37,8 @@ PrivilegesRequired=admin
 OutputBaseFilename="clipper-setup-{#MyAppVersion}"
 OutputDir="."
 SolidCompression=yes
-WizardStyle=modern dark windows11
+WizardStyle=modern light
+WizardSmallImageFile="assets\tray_icon.png"
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -46,7 +47,6 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "build\windows\x64\runner\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; NOTE: Don't use "Flags: ignoreversion" on any shared system files.
 

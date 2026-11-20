@@ -15,6 +15,11 @@ const MARGIN: i32 = 24;
 const SLIDE: i32 = 28;
 const RADIUS: f32 = 10.0;
 const ICON: f32 = 36.0;
+const SUBTITLE_TOP: i32 = 38;
+const BOTTOM_PADDING: i32 = 14;
+const SUBTITLE_MAX_LINES: i32 = 4;
+const SUBTITLE_FLAGS: DRAW_TEXT_FORMAT =
+    DT_LEFT | DT_WORDBREAK | DT_EDITCONTROL | DT_END_ELLIPSIS | DT_NOPREFIX;
 
 type Rgb = (u8, u8, u8);
 const BACKGROUND: Rgb = (0x1C, 0x20, 0x28);
@@ -149,15 +154,22 @@ unsafe fn begin(hwnd: HWND) {
     };
     let px = |v: i32| (v as f32 * scale).round() as i32;
 
-    let (w, h) = (px(WIDTH), px(HEIGHT));
+    let (title, subtitle, is_error) = {
+        let toast = TOAST.lock().unwrap();
+        (toast.title.clone(), toast.subtitle.clone(), toast.is_error)
+    };
+
+    // Grow the toast to fit the wrapped subtitle.
+    let w = px(WIDTH);
+    let subtitle_h = measure_subtitle(&subtitle, w, scale);
+    let h = px(HEIGHT).max(px(SUBTITLE_TOP) + subtitle_h + px(BOTTOM_PADDING));
     let x = info.rcMonitor.right - w - px(MARGIN);
     let y = info.rcMonitor.top + px(MARGIN);
-    let (title, subtitle, is_error) = {
+    {
         let mut toast = TOAST.lock().unwrap();
         toast.started = Some(Instant::now());
         (toast.x, toast.y, toast.w, toast.h, toast.scale) = (x, y, w, h, scale);
-        (toast.title.clone(), toast.subtitle.clone(), toast.is_error)
-    };
+    }
 
     let surface = render(w, h, scale, &title, &subtitle, is_error);
     SURFACE.with(|s| *s.borrow_mut() = surface);
@@ -283,8 +295,7 @@ unsafe fn render(w: i32, h: i32, scale: f32, title: &str, subtitle: &str, is_err
         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
 
     // Title and subtitle
-    let text_left = ix + d + px(14);
-    let text_right = w - px(16);
+    let (text_left, text_right) = text_columns(w, scale);
     let title_font = font(px(15), true, "Segoe UI");
     SelectObject(hdc, title_font);
     draw_text(hdc, &title, RECT { left: text_left, top: px(15), right: text_right, bottom: px(37) },
@@ -293,8 +304,9 @@ unsafe fn render(w: i32, h: i32, scale: f32, title: &str, subtitle: &str, is_err
     let subtitle_font = font(px(13), false, "Segoe UI");
     SelectObject(hdc, subtitle_font);
     SetTextColor(hdc, rgb(0xA9, 0xB0, 0xBD));
-    draw_text(hdc, &subtitle, RECT { left: text_left, top: px(38), right: text_right, bottom: px(58) },
-        DT_LEFT | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX);
+    draw_text(hdc, &subtitle,
+        RECT { left: text_left, top: px(SUBTITLE_TOP), right: text_right, bottom: h - px(BOTTOM_PADDING) },
+        SUBTITLE_FLAGS);
 
     SelectObject(hdc, old_font);
     DeleteObject(icon_font);
@@ -322,6 +334,44 @@ unsafe fn render(w: i32, h: i32, scale: f32, title: &str, subtitle: &str, is_err
     }
 
     Some(surface)
+}
+
+/// Horizontal bounds of the text column, in physical pixels.
+fn text_columns(w: i32, scale: f32) -> (i32, i32) {
+    let px = |v: i32| (v as f32 * scale).round() as i32;
+    let icon_left = (18.0 * scale).round() as i32;
+    let icon = (ICON * scale).round() as i32;
+    (icon_left + icon + px(14), w - px(16))
+}
+
+/// Height the wrapped subtitle needs, capped at SUBTITLE_MAX_LINES lines.
+unsafe fn measure_subtitle(subtitle: &str, w: i32, scale: f32) -> i32 {
+    let px = |v: i32| (v as f32 * scale).round() as i32;
+    let fallback = px(20);
+    if subtitle.is_empty() {
+        return fallback;
+    }
+    let hdc = CreateCompatibleDC(null_mut());
+    if hdc.is_null() {
+        return fallback;
+    }
+    let font = font(px(13), false, "Segoe UI");
+    let old = SelectObject(hdc, font);
+
+    let mut tm: TEXTMETRICW = zeroed();
+    GetTextMetricsW(hdc, &mut tm);
+    let line = tm.tmHeight.max(1);
+
+    let (left, right) = text_columns(w, scale);
+    let mut buf: Vec<u16> = subtitle.encode_utf16().collect();
+    let mut rect = RECT { left, top: 0, right, bottom: 0 };
+    DrawTextW(hdc, buf.as_mut_ptr(), buf.len() as i32, &mut rect, SUBTITLE_FLAGS | DT_CALCRECT);
+
+    SelectObject(hdc, old);
+    DeleteObject(font);
+    DeleteDC(hdc);
+
+    (rect.bottom - rect.top).clamp(line, line * SUBTITLE_MAX_LINES).max(fallback)
 }
 
 fn round_rect_coverage(x: f32, y: f32, left: f32, top: f32, right: f32, bottom: f32, radius: f32) -> f32 {
