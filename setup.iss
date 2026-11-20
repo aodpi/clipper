@@ -30,7 +30,7 @@ ArchitecturesAllowed=x64compatible
 ; This means it should use the native 64-bit Program Files directory and the 64-bit view of the registry.
 ArchitecturesInstallIn64BitMode=x64compatible
 ; Uncomment the following line to use a 64-bit installer.
-;SetupArchitecture=x64
+SetupArchitecture=x64
 DisableProgramGroupPage=yes
 ; Remove the following line to run in administrative install mode (install for all users).
 PrivilegesRequired=admin
