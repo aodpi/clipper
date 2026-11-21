@@ -73,7 +73,7 @@ final class ClipThumbnailProvider
   }) : super(
          retry: null,
          name: r'clipThumbnailProvider',
-         isAutoDispose: true,
+         isAutoDispose: false,
          dependencies: null,
          $allTransitiveDependencies: null,
        );
@@ -114,7 +114,7 @@ final class ClipThumbnailProvider
   }
 }
 
-String _$clipThumbnailHash() => r'00978faf59c5f539cb9c44e2928751dcb336f84c';
+String _$clipThumbnailHash() => r'541e14aa08c7d2ca5580f319618cbd0e7940032d';
 
 /// The thumbnail file for a clip, generated first if it doesn't exist yet.
 /// Resolves to the thumbnail path.
@@ -131,7 +131,7 @@ final class ClipThumbnailFamily extends $Family
         name: r'clipThumbnailProvider',
         dependencies: null,
         $allTransitiveDependencies: null,
-        isAutoDispose: true,
+        isAutoDispose: false,
       );
 
   /// The thumbnail file for a clip, generated first if it doesn't exist yet.
@@ -147,4 +147,93 @@ final class ClipThumbnailFamily extends $Family
 
   @override
   String toString() => r'clipThumbnailProvider';
+}
+
+/// Length of a clip, read from the mp4 header (cheap, no ffmpeg involved).
+/// Kept alive so each clip is read once per app run: clips never change after
+/// they're written (trimming creates a new file), so the value can't go stale.
+
+@ProviderFor(clipDuration)
+final clipDurationProvider = ClipDurationFamily._();
+
+/// Length of a clip, read from the mp4 header (cheap, no ffmpeg involved).
+/// Kept alive so each clip is read once per app run: clips never change after
+/// they're written (trimming creates a new file), so the value can't go stale.
+
+final class ClipDurationProvider
+    extends
+        $FunctionalProvider<AsyncValue<Duration>, Duration, FutureOr<Duration>>
+    with $FutureModifier<Duration>, $FutureProvider<Duration> {
+  /// Length of a clip, read from the mp4 header (cheap, no ffmpeg involved).
+  /// Kept alive so each clip is read once per app run: clips never change after
+  /// they're written (trimming creates a new file), so the value can't go stale.
+  ClipDurationProvider._({
+    required ClipDurationFamily super.from,
+    required String super.argument,
+  }) : super(
+         retry: null,
+         name: r'clipDurationProvider',
+         isAutoDispose: false,
+         dependencies: null,
+         $allTransitiveDependencies: null,
+       );
+
+  @override
+  String debugGetCreateSourceHash() => _$clipDurationHash();
+
+  @override
+  String toString() {
+    return r'clipDurationProvider'
+        ''
+        '($argument)';
+  }
+
+  @$internal
+  @override
+  $FutureProviderElement<Duration> $createElement($ProviderPointer pointer) =>
+      $FutureProviderElement(pointer);
+
+  @override
+  FutureOr<Duration> create(Ref ref) {
+    final argument = this.argument as String;
+    return clipDuration(ref, clipPath: argument);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return other is ClipDurationProvider && other.argument == argument;
+  }
+
+  @override
+  int get hashCode {
+    return argument.hashCode;
+  }
+}
+
+String _$clipDurationHash() => r'371f9e67526bb391f9e652012f79cf334052ea24';
+
+/// Length of a clip, read from the mp4 header (cheap, no ffmpeg involved).
+/// Kept alive so each clip is read once per app run: clips never change after
+/// they're written (trimming creates a new file), so the value can't go stale.
+
+final class ClipDurationFamily extends $Family
+    with $FunctionalFamilyOverride<FutureOr<Duration>, String> {
+  ClipDurationFamily._()
+    : super(
+        retry: null,
+        name: r'clipDurationProvider',
+        dependencies: null,
+        $allTransitiveDependencies: null,
+        isAutoDispose: false,
+      );
+
+  /// Length of a clip, read from the mp4 header (cheap, no ffmpeg involved).
+  /// Kept alive so each clip is read once per app run: clips never change after
+  /// they're written (trimming creates a new file), so the value can't go stale.
+
+  ClipDurationProvider call({required String clipPath}) =>
+      ClipDurationProvider._(argument: clipPath, from: this);
+
+  @override
+  String toString() => r'clipDurationProvider';
 }

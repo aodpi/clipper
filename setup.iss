@@ -3,7 +3,7 @@
 ; Non-commercial use only.
 
 #define MyAppName "Clipper"
-#define MyAppVersion "0.1.1"
+#define MyAppVersion "0.1.2"
 #define MyAppPublisher "aodpi"
 #define MyAppURL "https://github.com/aodpi/clipper"
 #define MyAppExeName "clipper.exe"

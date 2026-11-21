@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:clipper/src/models/models.dart';
 import 'package:clipper/src/providers/app_init_controller.dart';
+import 'package:clipper/src/rust/api/clip_info.dart';
 import 'package:clipper/src/rust/api/thumbnail.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 import 'package:path/path.dart' as p;
@@ -46,7 +47,7 @@ class ClipsController extends _$ClipsController {
 
 /// The thumbnail file for a clip, generated first if it doesn't exist yet.
 /// Resolves to the thumbnail path.
-@riverpod
+@Riverpod(keepAlive: true)
 Future<String> clipThumbnail(
   Ref ref, {
   required String clipPath,
@@ -62,6 +63,15 @@ Future<String> clipThumbnail(
       thumbPath: thumbPath,
     ),
   );
+}
+
+/// Length of a clip, read from the mp4 header (cheap, no ffmpeg involved).
+/// Kept alive so each clip is read once per app run: clips never change after
+/// they're written (trimming creates a new file), so the value can't go stale.
+@Riverpod(keepAlive: true)
+Future<Duration> clipDuration(Ref ref, {required String clipPath}) async {
+  final ms = await clipDurationMs(clipPath: clipPath);
+  return Duration(milliseconds: ms);
 }
 
 /// Runs thumbnail jobs one after another, in the order cards ask for them.

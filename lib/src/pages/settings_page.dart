@@ -11,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 class SettingsPage extends HookConsumerWidget {
   const SettingsPage({super.key});
 
-  /// Keys that may be used as a shortcut without a modifier.
   static final _standaloneKeys = {
     PhysicalKeyboardKey.f1,
     PhysicalKeyboardKey.f2,
@@ -54,7 +53,6 @@ class SettingsPage extends HookConsumerWidget {
     final capturing = useState(false);
     final captureHint = useState<String?>(null);
     final scheme = Theme.of(context).colorScheme;
-    // Turns the live save-clip hotkey off while capturing (see HomePage).
     final hotKeyCapture = ref.read(hotKeyCaptureProvider.notifier);
 
     void startCapture() {
@@ -67,8 +65,6 @@ class SettingsPage extends HookConsumerWidget {
       hotKeyCapture.set(false);
     }
 
-    // Leaving the page mid-capture must turn the hotkey back on. Deferred
-    // because providers can't be changed while the widget tree is unmounting.
     useEffect(
       () =>
           () => Future.microtask(() => hotKeyCapture.set(false)),
@@ -85,9 +81,6 @@ class SettingsPage extends HookConsumerWidget {
     Future<void> applyHotKey(HotKey hotKey) async {
       final label = describeHotKey(hotKey);
       try {
-        // Checks the combination is free. Once capture ends the home page
-        // re-registers the saved hotkey (this one, or the old one on failure)
-        // under the same identifier, with its handler.
         await hotKeyManager.register(hotKey);
         await ref
             .read(settingsControllerProvider.notifier)
@@ -104,14 +97,14 @@ class SettingsPage extends HookConsumerWidget {
       if (!capturing.value) return null;
 
       bool onKey(KeyEvent event) {
-        if (event is! KeyDownEvent) return true; // swallow while capturing
+        if (event is! KeyDownEvent) return true;
         final key = event.physicalKey;
 
         if (key == PhysicalKeyboardKey.escape) {
           cancelCapture();
           return true;
         }
-        // A modifier on its own: wait for the main key.
+
         if (HotKeyModifier.values.any((m) => m.physicalKeys.contains(key))) {
           return true;
         }
@@ -125,7 +118,7 @@ class SettingsPage extends HookConsumerWidget {
           return true;
         }
 
-        capturing.value = false; // hotKeyCapture stays on until applied
+        capturing.value = false;
         applyHotKey(
           HotKey(
             identifier: AppSettings.saveHotKeyId,

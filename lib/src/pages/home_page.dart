@@ -277,6 +277,7 @@ class _ClipCard extends HookConsumerWidget {
     final thumb = ref.watch(
       clipThumbnailProvider(clipPath: clip.path, thumbPath: clip.thumbPath),
     );
+    final duration = ref.watch(clipDurationProvider(clipPath: clip.path));
     final placeholder = Icon(
       Icons.movie_outlined,
       size: 40,
@@ -329,6 +330,32 @@ class _ClipCard extends HookConsumerWidget {
                       ),
                     ),
                   ),
+                  if (duration case AsyncData(value: final d))
+                    Positioned(
+                      left: 8,
+                      bottom: 8,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          child: Text(
+                            _formatDuration(d),
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: Colors.white,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -357,4 +384,13 @@ class _ClipCard extends HookConsumerWidget {
       ),
     );
   }
+}
+
+/// 0:07, 1:05, 1:02:09 — rounded to the nearest second.
+String _formatDuration(Duration d) {
+  final total = (d.inMilliseconds / 1000).round();
+  final h = total ~/ 3600;
+  final m = (total % 3600) ~/ 60;
+  final s = (total % 60).toString().padLeft(2, '0');
+  return h > 0 ? '$h:${m.toString().padLeft(2, '0')}:$s' : '$m:$s';
 }

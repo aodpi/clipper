@@ -7,7 +7,7 @@ import '../frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `clear_buffer_files`, `path_str`, `read_segment_list`
+// These functions are ignored because they are not marked as `pub`: `clear_buffer_files`, `path_str`, `read_segment_list`, `segment_end`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `Recorder`
 
 Future<String> detectEncoder({required String ffmpegPath}) =>

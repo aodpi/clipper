@@ -1,18 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:hotkey_manager/hotkey_manager.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
-/// User preferences, persisted as JSON by the settings controller.
 @immutable
 class AppSettings {
   const new({
     required this.saveHotKey,
     required this.bufferSeconds,
+    required this.clipsDir,
     this.closeToTray = true,
   });
 
-  /// Falls back to the default for any field that is missing or unreadable,
-  /// so a damaged settings file never stops the app from starting.
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     HotKey hotKey;
     try {
@@ -37,21 +38,28 @@ class AppSettings {
           ? seconds
           : defaultBufferSeconds,
       closeToTray: json['closeToTray'] is bool ? json['closeToTray'] : true,
+      clipsDir:
+          json['clips_dir'] ??
+          p.join(
+            Platform.environment['USERPROFILE'] ?? Directory.current.path,
+            'Videos',
+            'Clipper',
+          ),
     );
   }
 
-  /// Every save-clip hotkey uses this identifier, so registering a new one
-  /// replaces the old combination and keeps its handler.
   static const saveHotKeyId = 'clipper.save-clip';
-
-  /// Record times offered in the settings page.
   static const bufferSecondsOptions = [15, 30, 45, 60, 90, 120, 180, 300];
-
   static const defaultBufferSeconds = 30;
 
   static AppSettings get defaults => AppSettings(
     saveHotKey: defaultSaveHotKey,
     bufferSeconds: defaultBufferSeconds,
+    clipsDir: p.join(
+      Platform.environment['USERPROFILE'] ?? Directory.current.path,
+      'Videos',
+      'Clipper',
+    ),
   );
 
   static HotKey get defaultSaveHotKey => HotKey(
@@ -63,29 +71,30 @@ class AppSettings {
 
   final HotKey saveHotKey;
   final int bufferSeconds;
+  final String clipsDir;
 
-  /// The window's close button hides Clipper to the tray (recording keeps
-  /// going) instead of quitting.
   final bool closeToTray;
 
   AppSettings copyWith({
     HotKey? saveHotKey,
     int? bufferSeconds,
+    String? clipsDir,
     bool? closeToTray,
   }) => AppSettings(
     saveHotKey: saveHotKey ?? this.saveHotKey,
     bufferSeconds: bufferSeconds ?? this.bufferSeconds,
     closeToTray: closeToTray ?? this.closeToTray,
+    clipsDir: clipsDir ?? this.clipsDir,
   );
 
   Map<String, dynamic> toJson() => {
     'saveHotKey': saveHotKey.toJson(),
     'bufferSeconds': bufferSeconds,
+    'clips_dir': clipsDir,
     'closeToTray': closeToTray,
   };
 }
 
-/// "Ctrl+Shift+F8" style label for a hotkey.
 String describeHotKey(HotKey hotKey) => [
   for (final m in hotKey.modifiers ?? const <HotKeyModifier>[])
     switch (m) {
@@ -99,7 +108,6 @@ String describeHotKey(HotKey hotKey) => [
   hotKey.physicalKey.keyLabel,
 ].join('+');
 
-/// "45 seconds", "1 minute", "1 min 30 s".
 String describeSeconds(int seconds) {
   if (seconds < 60) return '$seconds seconds';
   final minutes = seconds ~/ 60;

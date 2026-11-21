@@ -8,3 +8,4 @@ pub mod trim;
 pub mod clipboard;
 pub mod loopback;
 pub mod discord;
+pub mod clip_info;

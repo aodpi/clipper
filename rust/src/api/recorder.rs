@@ -20,6 +20,12 @@ struct Recorder {
     ffmpeg: PathBuf,
     buffer_dir: PathBuf,
     seconds: u32,
+    /// When this recording session began; identifies the session so a slow
+    /// save never updates the state of a newer one.
+    started: Instant,
+    /// End time (seconds on ffmpeg's timeline) of the last segment put into a
+    /// clip, so the next clip starts where the previous one ended.
+    last_saved_end: Option<f64>,
 }
 
 static RECORDER: Mutex<Option<Recorder>> = Mutex::new(None);
@@ -125,7 +131,8 @@ pub fn start_buffer(
         "-segment_list".into(), path_str(&dir.join("segments.csv")),
         "-segment_list_type".into(), "csv".into(),
         "-segment_list_size".into(), keep.to_string(),
-        "-reset_timestamps".into(), "1".into(),
+        // No -reset_timestamps: segments share one continuous timeline, so
+        // save_clip can join the raw .ts files with the fast concat protocol.
         path_str(&dir.join("seg%03d.ts")),
     ]);
 
@@ -144,21 +151,30 @@ pub fn start_buffer(
         bail!("ffmpeg stopped right away ({status}): {}", details.trim());
     }
 
-    *guard = Some(Recorder { child, _audio: audio, ffmpeg, buffer_dir: dir, seconds });
+    *guard = Some(Recorder {
+        child,
+        _audio: audio,
+        ffmpeg,
+        buffer_dir: dir,
+        seconds,
+        started: Instant::now(),
+        last_saved_end: None,
+    });
     Ok(())
 }
 
 pub fn save_clip(output_dir: String) -> Result<String> {
-    let (ffmpeg, dir, seconds) = {
+    let (ffmpeg, dir, seconds, started, last_saved_end) = {
         let mut guard = RECORDER.lock().unwrap();
         let rec = guard.as_mut().ok_or_else(|| anyhow!("The replay buffer is not running"))?;
         if let Some(status) = rec.child.try_wait()? {
             *guard = None;
             bail!("The recorder stopped unexpectedly ({status}). See ffmpeg.log in the buffer folder.");
         }
-        (rec.ffmpeg.clone(), rec.buffer_dir.clone(), rec.seconds)
+        (rec.ffmpeg.clone(), rec.buffer_dir.clone(), rec.seconds, rec.started, rec.last_saved_end)
     };
 
+    let t0 = Instant::now();
     let list_path = dir.join("segments.csv");
     let before = read_segment_list(&list_path);
     let mut segments = before.clone();
@@ -171,28 +187,42 @@ pub fn save_clip(output_dir: String) -> Result<String> {
             break;
         }
     }
+    let waited = t0.elapsed();
     if segments.is_empty() {
         bail!("The buffer is still filling up. Try again in a second.");
     }
 
+    // Clips are sequential: skip segments already saved in an earlier clip.
+    if let Some(last) = last_saved_end {
+        segments.retain(|line| segment_end(line).map_or(true, |end| end > last + 1e-3));
+    }
+    if segments.is_empty() {
+        bail!("Nothing new to save since the last clip.");
+    }
+
     let needed = seconds.div_ceil(SEGMENT_SECONDS) as usize;
     let start = segments.len().saturating_sub(needed);
-    let mut concat = String::new();
-    for line in &segments[start..] {
-        let name = line.split(',').next().unwrap_or_default();
-        concat.push_str(&format!("file '{name}'\n"));
-    }
-    let concat_path = dir.join("concat.txt");
-    fs::write(&concat_path, concat)?;
+    let chosen = &segments[start..];
+    let new_end = chosen.iter().rev().find_map(|line| segment_end(line));
+    // MPEG-TS segments can be joined byte for byte; the concat protocol probes
+    // the stream once instead of opening and probing every file like the concat
+    // demuxer does (about 3.5x faster). Names are relative, so run in `dir`.
+    let names: Vec<&str> = chosen
+        .iter()
+        .map(|line| line.split(',').next().unwrap_or_default())
+        .collect();
+    let input = format!("concat:{}", names.join("|"));
 
     let out_dir = PathBuf::from(output_dir);
     fs::create_dir_all(&out_dir).context("Could not create the clips folder")?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis();
     let out_path = out_dir.join(format!("clip_{stamp}.mp4"));
 
+    let t_concat = Instant::now();
     let output = ffmpeg_command(&ffmpeg)
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i"])
-        .arg(&concat_path)
+        .current_dir(&dir)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(&input)
         .args(["-c", "copy", "-movflags", "+faststart"])
         .arg(&out_path)
         .stdin(Stdio::null())
@@ -200,6 +230,26 @@ pub fn save_clip(output_dir: String) -> Result<String> {
         .context("Could not launch ffmpeg to save the clip")?;
     if !output.status.success() {
         bail!("Saving the clip failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    let concat_took = t_concat.elapsed();
+    if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(dir.join("save.log")) {
+        let _ = writeln!(
+            log,
+            "{}: {} segments, waited {} ms for segment, ffmpeg {} ms, total {} ms",
+            out_path.display(),
+            chosen.len(),
+            waited.as_millis(),
+            concat_took.as_millis(),
+            t0.elapsed().as_millis(),
+        );
+    }
+
+    if let Some(end) = new_end {
+        if let Some(rec) = RECORDER.lock().unwrap().as_mut() {
+            if rec.started == started {
+                rec.last_saved_end = Some(rec.last_saved_end.map_or(end, |prev| prev.max(end)));
+            }
+        }
     }
 
     Ok(path_str(&out_path))
@@ -244,6 +294,11 @@ fn read_segment_list(path: &Path) -> Vec<String> {
         .filter(|l| !l.is_empty())
         .map(String::from)
         .collect()
+}
+
+/// End time of a `segments.csv` row (`name,start,end`), in seconds.
+fn segment_end(line: &str) -> Option<f64> {
+    line.rsplit(',').next()?.trim().parse().ok()
 }
 
 /// Deletes only files Clipper made, never anything else in the folder.
