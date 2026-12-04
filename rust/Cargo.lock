@@ -940,6 +940,7 @@ dependencies = [
  "cpal",
  "flutter_rust_bridge",
  "windows",
+ "windows-core",
  "windows-sys",
 ]
 

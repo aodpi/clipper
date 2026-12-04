@@ -138,6 +138,9 @@ abstract class RustLibApi extends BaseApi {
     required int seconds,
     required int fps,
     required String encoder,
+    required bool gameAudio,
+    required bool otherAudio,
+    required bool microphone,
   });
 
   Future<void> crateApiRecorderStopBuffer();
@@ -553,6 +556,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required int seconds,
     required int fps,
     required String encoder,
+    required bool gameAudio,
+    required bool otherAudio,
+    required bool microphone,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -563,6 +569,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           sse_encode_u_32(seconds, serializer);
           sse_encode_u_32(fps, serializer);
           sse_encode_String(encoder, serializer);
+          sse_encode_bool(gameAudio, serializer);
+          sse_encode_bool(otherAudio, serializer);
+          sse_encode_bool(microphone, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -575,7 +584,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           decodeErrorData: sse_decode_AnyhowException,
         ),
         constMeta: kCrateApiRecorderStartBufferConstMeta,
-        argValues: [ffmpegPath, bufferDir, seconds, fps, encoder],
+        argValues: [
+          ffmpegPath,
+          bufferDir,
+          seconds,
+          fps,
+          encoder,
+          gameAudio,
+          otherAudio,
+          microphone,
+        ],
         apiImpl: this,
       ),
     );
@@ -584,7 +602,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiRecorderStartBufferConstMeta =>
       const TaskConstMeta(
         debugName: 'start_buffer',
-        argNames: ['ffmpegPath', 'bufferDir', 'seconds', 'fps', 'encoder'],
+        argNames: [
+          'ffmpegPath',
+          'bufferDir',
+          'seconds',
+          'fps',
+          'encoder',
+          'gameAudio',
+          'otherAudio',
+          'microphone',
+        ],
       );
 
   @override

@@ -203,6 +203,52 @@ class SettingsPage extends HookConsumerWidget {
           ),
           const SizedBox(height: 12),
           Card(
+            child: Column(
+              children: [
+                SwitchListTile(
+                  secondary: const Icon(Icons.sports_esports_outlined),
+                  title: const Text('Game audio'),
+                  subtitle: const Text(
+                    'Sound from the game: the app you last had fullscreen. '
+                    'A game in a normal window is counted as other audio.',
+                  ),
+                  value: settings.gameAudio,
+                  onChanged: (v) => ref
+                      .read(settingsControllerProvider.notifier)
+                      .setGameAudio(v),
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.headset_outlined),
+                  title: const Text('Other audio'),
+                  subtitle: const Text(
+                    'Everything else you hear: voice chat, music, videos, '
+                    'notifications.',
+                  ),
+                  value: settings.otherAudio,
+                  onChanged: (v) => ref
+                      .read(settingsControllerProvider.notifier)
+                      .setOtherAudio(v),
+                ),
+                SwitchListTile(
+                  secondary: const Icon(Icons.mic_none),
+                  title: const Text('Microphone'),
+                  subtitle: const Text(
+                    'Your default microphone in Windows sound settings.',
+                  ),
+                  value: settings.microphone,
+                  onChanged: (v) => ref
+                      .read(settingsControllerProvider.notifier)
+                      .setMicrophone(v),
+                ),
+                const ListTile(
+                  dense: true,
+                  title: Text('Changing audio restarts the replay buffer.'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
             child: SwitchListTile(
               secondary: const Icon(Icons.minimize),
               title: const Text('Close to tray'),

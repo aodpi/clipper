@@ -1,13 +1,17 @@
-//! Captures what the default output devices are playing (WASAPI loopback, via
-//! cpal) and streams each one to ffmpeg as raw f32le PCM over a local TCP
-//! socket. ffmpeg resamples and mixes them into one stereo track.
+//! Captures audio for the recording and streams each source to ffmpeg as raw
+//! f32le PCM over a local TCP socket. ffmpeg resamples and mixes them into
+//! one stereo track. Which sources are used depends on [`AudioOptions`]:
 //!
-//! Two devices are captured (once if they're the same): the default device,
-//! where games and most apps play, and the default *communication* device,
-//! where voice apps like Discord play by default. Capturing every device
-//! instead would double audio when a mixer such as SteelSeries Sonar or
-//! Voicemeeter forwards its virtual devices to the real headphones.
-//! Loopback only sees what is *played*, so microphones are never included.
+//! * Game and other audio: what the default output devices play (WASAPI
+//!   loopback, via cpal). Two devices are captured (once if they're the
+//!   same): the default device, where games and most apps play, and the
+//!   default *communication* device, where voice apps like Discord may play.
+//!   Capturing every device instead would double audio when a mixer such as
+//!   SteelSeries Sonar or Voicemeeter forwards its virtual devices to the
+//!   real headphones.
+//! * Only one of game / other audio: per-app capture of the game's process,
+//!   or of everything except it (see `process_loopback`).
+//! * Microphone: the default input device.
 //!
 //! WASAPI loopback delivers nothing while a device is silent, so each writer
 //! pads with zeros to keep its audio timeline in step with the video.
@@ -15,14 +19,18 @@
 use anyhow::{anyhow, bail, Context, Result};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat;
+use std::any::Any;
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
+
+use crate::process_loopback::{self, GameTracker, Mode, ProcessCapture};
 
 /// Slack kept between capture and write so callback jitter doesn't turn into
 /// zero-padded gaps (crackles) while audio is playing.
@@ -32,46 +40,92 @@ const MAX_BACKLOG: Duration = Duration::from_millis(200);
 const TICK: Duration = Duration::from_millis(10);
 const OUTPUT_RATE: u32 = 48_000;
 
-/// Loopback capture of all active output devices.
+type Queue = Arc<Mutex<VecDeque<f32>>>;
+/// Starts a capture that fills the queue. Returns it (kept alive until the
+/// source stops) with its sample rate and channel count.
+type Opener = Box<dyn FnOnce(Queue) -> Result<(Box<dyn Any>, u32, u16)> + Send>;
+
+/// Which audio goes into the recording.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AudioOptions {
+    /// The game: the app last seen fullscreen in front.
+    pub game: bool,
+    /// Everything else that plays: voice chat, music, the browser...
+    pub other: bool,
+    pub microphone: bool,
+}
+
+/// All audio sources of one recording.
 pub(crate) struct Loopback {
     sources: Vec<Source>,
+    /// Declared after `sources` so it stops after them.
+    _game: Option<GameTracker>,
 }
 
 impl Loopback {
-    /// Opens the default and default communication output devices. Fails
-    /// only if neither could be opened. Returns the capture plus a line per
-    /// device for the log (opened or skipped, and why).
-    pub(crate) fn start() -> Result<(Self, Vec<String>)> {
-        let wanted = default_render_device_ids();
-        if wanted.is_empty() {
-            bail!("No default audio output device");
-        }
-        let host = cpal::default_host();
-        let devices: Vec<_> = host
-            .output_devices()
-            .context("Could not list audio output devices")?
-            .filter(|d| d.id().is_ok_and(|id| wanted.iter().any(|w| w == id.id())))
-            .collect();
-
+    /// Opens the sources `options` asks for. A source that can't be opened is
+    /// skipped; returns None if none could be. Also returns a line per source
+    /// for the log (opened or skipped, and why). `log` is the file the game
+    /// tracker appends to.
+    pub(crate) fn start(options: AudioOptions, log: PathBuf) -> (Option<Self>, Vec<String>) {
         let mut sources = Vec::new();
         let mut report = Vec::new();
-        for device in devices {
-            let name = device.to_string();
-            match Source::start(device) {
-                Ok(s) => {
-                    report.push(format!("audio: recording \"{name}\" ({} Hz, {} ch)", s.rate, s.channels));
-                    sources.push(s);
+        let mut game = None;
+
+        match (options.game, options.other) {
+            (true, true) => match output_devices() {
+                Ok(devices) => {
+                    for device in devices {
+                        let label = format!("\"{device}\"");
+                        add(&mut sources, &mut report, &label, Box::new(move |q| {
+                            let (s, r, c) = open_stream(&device, q, false)?;
+                            Ok((Box::new(s) as Box<dyn Any>, r, c))
+                        }));
+                    }
                 }
-                Err(e) => report.push(format!("audio: skipped \"{name}\": {e:#}")),
+                Err(e) => report.push(format!("audio: skipped output audio: {e:#}")),
+            },
+            (false, false) => report.push("audio: game and other audio are off".into()),
+            (only_game, _) => {
+                let tracker = GameTracker::start(log);
+                let pid = tracker.pid();
+                let (mode, label) = if only_game {
+                    (Mode::GameOnly, "game audio")
+                } else {
+                    (Mode::AllButGame, "all audio except the game")
+                };
+                add(&mut sources, &mut report, label, Box::new(move |q| {
+                    let capture = ProcessCapture::start(mode, pid, q)?;
+                    Ok((
+                        Box::new(capture) as Box<dyn Any>,
+                        process_loopback::RATE,
+                        process_loopback::CHANNELS,
+                    ))
+                }));
+                game = Some(tracker);
             }
         }
-        if sources.is_empty() {
-            bail!("No audio output device could be recorded");
+
+        if options.microphone {
+            match cpal::default_host().default_input_device() {
+                Some(device) => {
+                    let label = format!("microphone \"{device}\"");
+                    add(&mut sources, &mut report, &label, Box::new(move |q| {
+                        let (s, r, c) = open_stream(&device, q, true)?;
+                        Ok((Box::new(s) as Box<dyn Any>, r, c))
+                    }));
+                }
+                None => report.push("audio: skipped microphone: no input device".into()),
+            }
         }
-        Ok((Self { sources }, report))
+
+        if sources.is_empty() {
+            return (None, report);
+        }
+        (Some(Self { sources, _game: game }), report)
     }
 
-    /// ffmpeg arguments: one input per device (to be placed after the video
+    /// ffmpeg arguments: one input per source (to be placed after the video
     /// input, which must be input 0), then a filter graph that mixes them into
     /// stereo and the `-map` for the result.
     pub(crate) fn ffmpeg_args(&self) -> Vec<String> {
@@ -101,8 +155,8 @@ impl Loopback {
             for i in 0..n {
                 graph.push_str(&format!("[a{i}]"));
             }
-            // normalize=0: keep each device at its own volume instead of
-            // dividing everything by the number of devices.
+            // normalize=0: keep each source at its own volume instead of
+            // dividing everything by the number of sources.
             graph.push_str(&format!("amix=inputs={n}:normalize=0:duration=longest[aout]"));
             "[aout]".to_string()
         };
@@ -112,8 +166,31 @@ impl Loopback {
     }
 }
 
-/// One output device: a cpal loopback stream plus a thread that serves its
-/// audio to ffmpeg over TCP.
+fn add(sources: &mut Vec<Source>, report: &mut Vec<String>, label: &str, open: Opener) {
+    match Source::start(open) {
+        Ok(s) => {
+            report.push(format!("audio: recording {label} ({} Hz, {} ch)", s.rate, s.channels));
+            sources.push(s);
+        }
+        Err(e) => report.push(format!("audio: skipped {label}: {e:#}")),
+    }
+}
+
+/// The default and default communication output devices.
+fn output_devices() -> Result<Vec<cpal::Device>> {
+    let wanted = default_render_device_ids();
+    if wanted.is_empty() {
+        bail!("No default audio output device");
+    }
+    Ok(cpal::default_host()
+        .output_devices()
+        .context("Could not list audio output devices")?
+        .filter(|d| d.id().is_ok_and(|id| wanted.iter().any(|w| w == id.id())))
+        .collect())
+}
+
+/// One audio source (a capture filling a queue) plus a thread that serves
+/// its audio to ffmpeg over TCP.
 struct Source {
     rate: u32,
     channels: u16,
@@ -123,7 +200,7 @@ struct Source {
 }
 
 impl Source {
-    fn start(device: cpal::Device) -> Result<Self> {
+    fn start(open: Opener) -> Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .context("Could not open a local audio socket")?;
         listener.set_nonblocking(true)?;
@@ -133,13 +210,13 @@ impl Source {
         let (fmt_tx, fmt_rx) = mpsc::channel::<Result<(u32, u16)>>();
         let stop_flag = stop.clone();
 
-        // The cpal stream is created and kept on this thread, so it never has
-        // to cross threads.
+        // The capture is created and kept on this thread, so it never has to
+        // cross threads (cpal streams can't).
         let thread = thread::Builder::new()
-            .name("clipper-loopback".into())
+            .name("clipper-audio".into())
             .spawn(move || {
-                let queue = Arc::new(Mutex::new(VecDeque::<f32>::new()));
-                let (stream, rate, channels) = match open_stream(&device, queue.clone()) {
+                let queue: Queue = Arc::new(Mutex::new(VecDeque::new()));
+                let (capture, rate, channels) = match open(queue.clone()) {
                     Ok(v) => v,
                     Err(e) => {
                         let _ = fmt_tx.send(Err(e));
@@ -152,7 +229,7 @@ impl Source {
                 // Drop anything captured before ffmpeg connected.
                 queue.lock().unwrap().clear();
                 pump(conn, &queue, rate, channels, &stop_flag);
-                drop(stream);
+                drop(capture);
             })
             .context("Could not start the audio thread")?;
 
@@ -229,13 +306,14 @@ fn accept(listener: &TcpListener, stop: &AtomicBool) -> Option<TcpStream> {
     None
 }
 
-fn open_stream(
-    device: &cpal::Device,
-    queue: Arc<Mutex<VecDeque<f32>>>,
-) -> Result<(cpal::Stream, u32, u16)> {
-    let supported = device
-        .default_output_config()
-        .context("Could not read the audio output format")?;
+/// Opens a capture stream on `device`: loopback of an output device, or a
+/// microphone when `input` is true.
+fn open_stream(device: &cpal::Device, queue: Queue, input: bool) -> Result<(cpal::Stream, u32, u16)> {
+    let supported = if input {
+        device.default_input_config().context("Could not read the microphone format")?
+    } else {
+        device.default_output_config().context("Could not read the audio output format")?
+    };
     let format = supported.sample_format();
     let config = supported.config();
     let rate = config.sample_rate;
@@ -269,8 +347,8 @@ fn open_stream(
         ),
         other => return Err(anyhow!("Unsupported audio sample format: {other:?}")),
     }
-    .context("Could not open loopback audio capture")?;
-    stream.play().context("Could not start loopback audio capture")?;
+    .context("Could not open audio capture")?;
+    stream.play().context("Could not start audio capture")?;
     Ok((stream, rate, channels))
 }
 

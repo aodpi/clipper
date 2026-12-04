@@ -8,14 +8,14 @@ use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::api::ffmpeg_command::{ffmpeg_command, spawn_tied};
-use crate::api::loopback::Loopback;
+use crate::api::loopback::{AudioOptions, Loopback};
 
 const SEGMENT_SECONDS: u32 = 1;
 
 struct Recorder {
     child: Child,
-    /// System audio feeding ffmpeg over local sockets; None if it couldn't be
-    /// opened. Must outlive `child` (see stop_buffer).
+    /// Audio feeding ffmpeg over local sockets; None if all of it is turned
+    /// off or none could be opened. Must outlive `child` (see stop_buffer).
     _audio: Option<Loopback>,
     ffmpeg: PathBuf,
     buffer_dir: PathBuf,
@@ -56,6 +56,9 @@ pub fn start_buffer(
     seconds: u32,
     fps: u32,
     encoder: String,
+    game_audio: bool,
+    other_audio: bool,
+    microphone: bool,
 ) -> Result<()> {
     let mut guard = RECORDER.lock().unwrap();
     if guard.is_some() {
@@ -73,19 +76,19 @@ pub fn start_buffer(
 
     let mut log = File::create(dir.join("ffmpeg.log")).context("Could not create ffmpeg.log")?;
 
-    // System audio is best effort: without an output device we still record video.
-    let audio = match Loopback::start() {
-        Ok((a, report)) => {
-            for line in report {
-                let _ = writeln!(log, "{line}");
-            }
-            Some(a)
-        }
-        Err(e) => {
-            let _ = writeln!(log, "audio disabled: {e:#}");
-            None
-        }
-    };
+    // Audio is best effort: without any source we still record video.
+    let options = AudioOptions { game: game_audio, other: other_audio, microphone };
+    // Game changes are logged to their own file: ffmpeg writes to
+    // ffmpeg.log through a handle of its own and would overwrite them.
+    let game_log = dir.join("audio.log");
+    let _ = File::create(&game_log);
+    let (audio, report) = Loopback::start(options, game_log);
+    for line in report {
+        let _ = writeln!(log, "{line}");
+    }
+    if audio.is_none() {
+        let _ = writeln!(log, "audio: none, recording video only");
+    }
 
     let mut args: Vec<String> = vec![
         "-hide_banner".into(), "-loglevel".into(), "error".into(), "-y".into(),

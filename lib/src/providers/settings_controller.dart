@@ -38,6 +38,15 @@ class SettingsController extends _$SettingsController {
   Future<void> setCloseToTray(bool value) =>
       _save(state.requireValue.copyWith(closeToTray: value));
 
+  Future<void> setGameAudio(bool value) =>
+      _save(state.requireValue.copyWith(gameAudio: value));
+
+  Future<void> setOtherAudio(bool value) =>
+      _save(state.requireValue.copyWith(otherAudio: value));
+
+  Future<void> setMicrophone(bool value) =>
+      _save(state.requireValue.copyWith(microphone: value));
+
   Future<void> _save(AppSettings settings) async {
     state = AsyncData(settings);
     await _file.parent.create(recursive: true);

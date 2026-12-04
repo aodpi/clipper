@@ -19,12 +19,18 @@ Future<void> startBuffer({
   required int seconds,
   required int fps,
   required String encoder,
+  required bool gameAudio,
+  required bool otherAudio,
+  required bool microphone,
 }) => RustLib.instance.api.crateApiRecorderStartBuffer(
   ffmpegPath: ffmpegPath,
   bufferDir: bufferDir,
   seconds: seconds,
   fps: fps,
   encoder: encoder,
+  gameAudio: gameAudio,
+  otherAudio: otherAudio,
+  microphone: microphone,
 );
 
 Future<String> saveClip({required String outputDir}) =>

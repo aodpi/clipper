@@ -63,16 +63,17 @@ class HomePage extends HookConsumerWidget {
       }
 
       final tmp = await getTemporaryDirectory();
+      final current = ref.read(settingsControllerProvider).requireValue;
       try {
         await startBuffer(
           ffmpegPath: ffmpegPath,
           bufferDir: p.join(tmp.path, 'clipper_buffer'),
-          seconds: ref
-              .read(settingsControllerProvider)
-              .requireValue
-              .bufferSeconds,
+          seconds: current.bufferSeconds,
           fps: _fps,
           encoder: enc,
+          gameAudio: current.gameAudio,
+          otherAudio: current.otherAudio,
+          microphone: current.microphone,
         );
         if (context.mounted) buffering.value = isBuffering();
       } catch (e) {
@@ -119,9 +120,14 @@ class HomePage extends HookConsumerWidget {
       }
     }
 
-    // A new record time only takes effect when the buffer is restarted.
+    // A new record time or audio choice only takes effect when the buffer is
+    // restarted.
     ref.listen(
-      settingsControllerProvider.select((s) => s.value?.bufferSeconds),
+      settingsControllerProvider.select((s) {
+        final v = s.value;
+        if (v == null) return null;
+        return (v.bufferSeconds, v.gameAudio, v.otherAudio, v.microphone);
+      }),
       (previous, next) {
         if (previous == null || next == null || previous == next) return;
         restartQueue.value = restartQueue.value.then((_) async {

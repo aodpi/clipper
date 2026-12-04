@@ -51,6 +51,9 @@ class AppInitController extends _$AppInitController {
         seconds: settings.bufferSeconds,
         fps: _fps,
         encoder: detected,
+        gameAudio: settings.gameAudio,
+        otherAudio: settings.otherAudio,
+        microphone: settings.microphone,
       );
     } catch (e) {
       throw ErrorDescription('Couldn\'t start the replay buffer: $e');

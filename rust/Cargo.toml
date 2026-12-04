@@ -20,6 +20,7 @@ strip = false
 opt-level = 0
 
 [target."cfg(windows)".dependencies]
-# Same version cpal uses; only needed to look up the default communication device.
-windows = { version = "0.62", features = ["Win32_Media_Audio", "Win32_System_Com"] }
+# Same version cpal uses; for the default communication device and per-app capture.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Security", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Threading", "Win32_System_Variant"] }
+windows-core = "0.62"  # the #[implement] macro refers to it by name
 windows-sys = { version = "0.61.2", features = ["Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_LibraryLoader", "Win32_System_Console", "Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_UI_Shell"] }

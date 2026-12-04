@@ -504,6 +504,9 @@ fn wire__crate__api__recorder__start_buffer_impl(
             let api_seconds = <u32>::sse_decode(&mut deserializer);
             let api_fps = <u32>::sse_decode(&mut deserializer);
             let api_encoder = <String>::sse_decode(&mut deserializer);
+            let api_game_audio = <bool>::sse_decode(&mut deserializer);
+            let api_other_audio = <bool>::sse_decode(&mut deserializer);
+            let api_microphone = <bool>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, flutter_rust_bridge::for_generated::anyhow::Error>(
@@ -514,6 +517,9 @@ fn wire__crate__api__recorder__start_buffer_impl(
                             api_seconds,
                             api_fps,
                             api_encoder,
+                            api_game_audio,
+                            api_other_audio,
+                            api_microphone,
                         )?;
                         std::result::Result::Ok(output_ok)
                     })(),

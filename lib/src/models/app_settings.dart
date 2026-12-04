@@ -12,6 +12,9 @@ class AppSettings {
     required this.bufferSeconds,
     required this.clipsDir,
     this.closeToTray = true,
+    this.gameAudio = true,
+    this.otherAudio = true,
+    this.microphone = false,
   });
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -38,6 +41,9 @@ class AppSettings {
           ? seconds
           : defaultBufferSeconds,
       closeToTray: json['closeToTray'] is bool ? json['closeToTray'] : true,
+      gameAudio: json['gameAudio'] is bool ? json['gameAudio'] : true,
+      otherAudio: json['otherAudio'] is bool ? json['otherAudio'] : true,
+      microphone: json['microphone'] is bool ? json['microphone'] : false,
       clipsDir:
           json['clips_dir'] ??
           p.join(
@@ -75,15 +81,30 @@ class AppSettings {
 
   final bool closeToTray;
 
+  /// Record the game: the app last seen fullscreen in front.
+  final bool gameAudio;
+
+  /// Record everything else that plays (voice chat, music, the browser...).
+  final bool otherAudio;
+
+  /// Record the default microphone.
+  final bool microphone;
+
   AppSettings copyWith({
     HotKey? saveHotKey,
     int? bufferSeconds,
     String? clipsDir,
     bool? closeToTray,
+    bool? gameAudio,
+    bool? otherAudio,
+    bool? microphone,
   }) => AppSettings(
     saveHotKey: saveHotKey ?? this.saveHotKey,
     bufferSeconds: bufferSeconds ?? this.bufferSeconds,
     closeToTray: closeToTray ?? this.closeToTray,
+    gameAudio: gameAudio ?? this.gameAudio,
+    otherAudio: otherAudio ?? this.otherAudio,
+    microphone: microphone ?? this.microphone,
     clipsDir: clipsDir ?? this.clipsDir,
   );
 
@@ -92,6 +113,9 @@ class AppSettings {
     'bufferSeconds': bufferSeconds,
     'clips_dir': clipsDir,
     'closeToTray': closeToTray,
+    'gameAudio': gameAudio,
+    'otherAudio': otherAudio,
+    'microphone': microphone,
   };
 }
 
